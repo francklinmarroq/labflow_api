@@ -31,4 +31,4 @@
 ## 6. Integration
 
 - [x] 6.1 Run the full suite `mvn -B --settings .mvn/settings.xml test` and confirm it is green
-- [ ] 6.2 Deploy to develop (`wrangler deploy --env develop`), apply `schema.sql`, and with the switch on issue, pay and annul a non-fiscal document; confirm in the native image that reading it, the receivables list and the reports return 200 and no journal entry was created; then switch off and confirm a CAI invoice still issues
+- [x] 6.2 Deploy to develop (`wrangler deploy --env develop`), apply `schema.sql`, and with the switch on issue, pay and annul a non-fiscal document; confirm in the native image that reading it, the receivables list and the reports return 200 and no journal entry was created; then switch off and confirm a CAI invoice still issues
