@@ -2,6 +2,8 @@ package marroquinsoftware.labflowapi;
 
 import marroquinsoftware.labflowapi.model.AccountingPeriodStatus;
 import marroquinsoftware.labflowapi.model.BillingClient;
+import marroquinsoftware.labflowapi.model.Discount;
+import marroquinsoftware.labflowapi.model.DiscountType;
 import marroquinsoftware.labflowapi.model.InvoiceStatus;
 import marroquinsoftware.labflowapi.model.JournalSourceType;
 import marroquinsoftware.labflowapi.model.OrderStatus;
@@ -12,6 +14,7 @@ import marroquinsoftware.labflowapi.repositories.AccountingPeriodRepository;
 import marroquinsoftware.labflowapi.repositories.BillingClientRepository;
 import marroquinsoftware.labflowapi.repositories.BillingSpecifications;
 import marroquinsoftware.labflowapi.repositories.CustomerRepository;
+import marroquinsoftware.labflowapi.repositories.DiscountRepository;
 import marroquinsoftware.labflowapi.repositories.ExpenseRepository;
 import marroquinsoftware.labflowapi.repositories.LabTestRepository;
 import marroquinsoftware.labflowapi.repositories.InvoiceOrderRepository;
@@ -100,6 +103,7 @@ class PostgresQueryCompatibilityTest {
     @Autowired BillingClientRepository billingClientRepository;
     @Autowired CustomerRepository customerRepository;
     @Autowired QuoteRepository quoteRepository;
+    @Autowired DiscountRepository discountRepository;
 
     @BeforeAll
     static void requirePostgres() {
@@ -139,6 +143,27 @@ class PostgresQueryCompatibilityTest {
 
             customerRepository.findAll(PageRequest.of(0, 50));
             quoteRepository.findAll(PageRequest.of(0, 50));
+        });
+    }
+
+    // Descuentos: la consulta de vigentes (fechas nulas o rango) y el chequeo de
+    // "usado" sobre las líneas de factura y de cotización.
+    @Test
+    void readsTheValidDiscountsAndWhetherOneIsUsed() {
+        assertDoesNotThrow(() -> {
+            var discount = new Discount();
+            discount.setName("Descuento de prueba " + System.nanoTime());
+            discount.setNormalizedName(discount.getName().toLowerCase());
+            discount.setType(DiscountType.PERCENT);
+            discount.setValue(new java.math.BigDecimal("10.00"));
+            discount.setValidFrom(java.time.LocalDate.now().minusDays(1));
+            discount.setValidTo(java.time.LocalDate.now().plusDays(1));
+            discount.getTestIds().add(1L);
+            discount = discountRepository.saveAndFlush(discount);
+            discountRepository.findValidOn(java.time.LocalDate.now());
+            discountRepository.findAllByOrderByNameAsc();
+            discountRepository.isUsedInInvoices(discount.getId());
+            discountRepository.isUsedInQuotes(discount.getId());
         });
     }
 

@@ -1,5 +1,6 @@
 package marroquinsoftware.labflowapi;
 
+import marroquinsoftware.labflowapi.service.LineDiscountResolver;
 import marroquinsoftware.labflowapi.exceptions.APIException;
 import marroquinsoftware.labflowapi.model.Customer;
 import marroquinsoftware.labflowapi.model.Laboratory;
@@ -47,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.*;
 // médico solicitante al guardar la orden, aunque acá no se pruebe.
 @Import({LabOrderServiceImp.class,
         // Lo necesita LabOrderServiceImp para cerrar la cotización de la que sale una orden.
-        QuoteServiceImp.class, AgeDiscountCalculator.class, OrderTagServiceImp.class, ReferringPhysicianServiceImp.class,
+        QuoteServiceImp.class, LineDiscountResolver.class, AgeDiscountCalculator.class, OrderTagServiceImp.class, ReferringPhysicianServiceImp.class,
         TenantIdentifierResolver.class})
 @TestPropertySource(properties = {
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.H2Dialect",

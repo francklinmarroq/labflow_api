@@ -51,6 +51,14 @@ public class QuoteController {
     }
 
     // Solo cotizaciones vencidas: crea una nueva a precios actuales y cierra la vencida.
+    // Vista previa del formulario (nueva o editando una existente): no guarda nada.
+    @PostMapping("/preview")
+    @PreAuthorize("hasAuthority('QUOTES_CREATE')")
+    public ResponseEntity<QuoteDTO> previewQuote(@RequestParam(required = false) Long quoteId,
+                                                 @Valid @RequestBody QuoteRequest request) {
+        return new ResponseEntity<>(quoteService.previewQuote(quoteId, request), HttpStatus.OK);
+    }
+
     @PostMapping("/{quoteId}/requote")
     @PreAuthorize("hasAuthority('QUOTES_CREATE')")
     public ResponseEntity<RequoteResultDTO> requoteQuote(@PathVariable Long quoteId) {

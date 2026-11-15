@@ -1,5 +1,6 @@
 package marroquinsoftware.labflowapi;
 
+import marroquinsoftware.labflowapi.service.LineDiscountResolver;
 import marroquinsoftware.labflowapi.model.Customer;
 import marroquinsoftware.labflowapi.model.Invoice;
 import marroquinsoftware.labflowapi.model.InvoiceOrder;
@@ -55,7 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
-@Import({LabOrderServiceImp.class, QuoteServiceImp.class, AgeDiscountCalculator.class,
+@Import({LabOrderServiceImp.class, QuoteServiceImp.class, LineDiscountResolver.class, AgeDiscountCalculator.class,
         OrderTagServiceImp.class, ReferringPhysicianServiceImp.class, TenantIdentifierResolver.class})
 @TestPropertySource(properties = {
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.H2Dialect",

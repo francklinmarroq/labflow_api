@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.TenantId;
 
 import java.math.BigDecimal;
@@ -77,4 +78,13 @@ public class InvoiceOrder {
     /** Descuento por edad que la regla da a esta orden. */
     @Column(name = "age_discount_amount", precision = 12, scale = 2)
     private BigDecimal ageDiscountAmount;
+
+    /**
+     * Se le quitó a mano el descuento por edad (para dar otro en su lugar). El
+     * tramo queda en {@code ageDiscountKind} como registro de lo que se quitó; el
+     * porcentaje y el monto quedan en cero.
+     */
+    @ColumnDefault("false")
+    @Column(name = "age_discount_removed", nullable = false)
+    private boolean ageDiscountRemoved;
 }

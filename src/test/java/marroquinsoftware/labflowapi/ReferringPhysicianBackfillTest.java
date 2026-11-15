@@ -1,5 +1,6 @@
 package marroquinsoftware.labflowapi;
 
+import marroquinsoftware.labflowapi.service.LineDiscountResolver;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import marroquinsoftware.labflowapi.config.ReferringPhysicianBackfill;
@@ -47,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
 @Import({LabOrderServiceImp.class,
         // Lo necesita LabOrderServiceImp para cerrar la cotización de la que sale una orden.
-        QuoteServiceImp.class, AgeDiscountCalculator.class, OrderTagServiceImp.class, ReferringPhysicianServiceImp.class,
+        QuoteServiceImp.class, LineDiscountResolver.class, AgeDiscountCalculator.class, OrderTagServiceImp.class, ReferringPhysicianServiceImp.class,
         TenantIdentifierResolver.class})
 @TestPropertySource(properties = {
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.H2Dialect",

@@ -27,6 +27,13 @@ public interface QuoteService {
      */
     void closeWithOrder(Long quoteId, Long orderId, Long orderNumber);
 
+    /**
+     * Cómo quedaría la cotización (nueva, o {@code quoteId} editada) sin guardar
+     * nada: la usa el formulario para mostrar precios y descuentos con las mismas
+     * reglas que al guardar.
+     */
+    QuoteDTO previewQuote(Long quoteId, QuoteRequest request);
+
     void deleteQuote(Long quoteId);
 
     /** Descuento que aplicaría a esa edad con la configuración actual del laboratorio. */

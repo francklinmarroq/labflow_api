@@ -6,6 +6,7 @@ import marroquinsoftware.labflowapi.exceptions.ResourceNotFoundException;
 import marroquinsoftware.labflowapi.model.*;
 import marroquinsoftware.labflowapi.payload.AgeDiscountDTO;
 import marroquinsoftware.labflowapi.payload.QuoteDTO;
+import marroquinsoftware.labflowapi.payload.QuoteItemAdjustmentDTO;
 import marroquinsoftware.labflowapi.payload.QuoteItemDTO;
 import marroquinsoftware.labflowapi.payload.QuoteRequest;
 import marroquinsoftware.labflowapi.payload.QuoteResponse;
@@ -73,6 +74,9 @@ public class QuoteServiceImp implements QuoteService {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private LineDiscountResolver lineDiscountResolver;
 
     /**
      * Nombre para mostrar de quien elaboró la cotización: el nombre de la persona, o
@@ -220,6 +224,39 @@ public class QuoteServiceImp implements QuoteService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public QuoteDTO previewQuote(Long quoteId, QuoteRequest request) {
+        // Se arma sobre una copia que nunca se guarda: así la vista previa sigue las
+        // mismas reglas que crear o editar sin tocar el correlativo ni la cotización.
+        Laboratory laboratory = requireLaboratory(requireLaboratoryId());
+        Quote draft = new Quote();
+        draft.setItems(new ArrayList<>());
+        PricingPolicy policy = PricingPolicy.CURRENT;
+        if (quoteId != null) {
+            Quote existing = findQuote(quoteId);
+            draft.setPriceList(existing.getPriceList());
+            draft.setDiscountKind(existing.getDiscountKind());
+            draft.setDiscountPercent(existing.getDiscountPercent());
+            draft.setAgeDiscountRemoved(existing.isAgeDiscountRemoved());
+            for (QuoteItem old : existing.getItems() == null ? List.<QuoteItem>of() : existing.getItems()) {
+                QuoteItem copy = new QuoteItem();
+                copy.setTestId(old.getTestId());
+                copy.setTestName(old.getTestName());
+                copy.setPrice(old.getPrice());
+                copy.setListPrice(old.getListPrice());
+                copy.setDiscountId(old.getDiscountId());
+                copy.setDiscountName(old.getDiscountName());
+                copy.setDiscountType(old.getDiscountType());
+                copy.setDiscountValue(old.getDiscountValue());
+                draft.getItems().add(copy);
+            }
+            policy = PricingPolicy.KEEP_QUOTED;
+        }
+        applyContent(draft, request, policy, laboratory);
+        return toDTO(draft);
+    }
+
+    @Override
     public void deleteQuote(Long quoteId) {
         quoteRepository.delete(findQuote(quoteId));
     }
@@ -251,14 +288,18 @@ public class QuoteServiceImp implements QuoteService {
     }
 
     /**
-     * Copia a la cotización paciente, exámenes, descuento, totales y notas. Los
+     * Copia a la cotización paciente, exámenes, descuentos, totales y notas. Los
      * totales se calculan aquí y se guardan: la cotización es un documento de
      * precios y no debe cambiar si mañana suben las tarifas del catálogo.
      *
-     * <p>Con {@code KEEP_QUOTED}, cada examen que ya estaba conserva el nombre y
-     * precio cotizados (se empata por examen, así quitarlo y volverlo a marcar no
-     * le cambia el precio) y el porcentaje de descuento se conserva mientras el tipo
-     * de descuento del paciente no cambie.
+     * <p>Con {@code KEEP_QUOTED}, cada examen que ya estaba conserva el nombre,
+     * precio y descuento cotizados (se empata por examen, así quitarlo y volverlo
+     * a marcar no le cambia el precio) salvo que se pida otro descuento para él, y
+     * el porcentaje de edad se conserva mientras el tipo del paciente no cambie.
+     *
+     * <p>Totales (spec discount-catalog): el subtotal es la suma de los precios de
+     * lista; los descuentos del catálogo bajan el precio de cada línea; el
+     * descuento por edad va sobre lo cobrado por las líneas, salvo que se quite.
      */
     private void applyContent(Quote quote, QuoteRequest request, PricingPolicy policy, Laboratory laboratory) {
         Map<Long, QuoteItem> quoted = new HashMap<>();
@@ -273,7 +314,8 @@ public class QuoteServiceImp implements QuoteService {
         // La lista de precios: la pedida; si no viene, al editar la que ya tenía y
         // al crear la del paciente registrado. Cambiar de paciente no la cambia por
         // sí solo. Si al editar el usuario eligió otra lista, todos los exámenes se
-        // vuelven a cotizar a esa lista (spec quote-lifecycle).
+        // vuelven a cotizar a esa lista (spec quote-lifecycle), con su descuento
+        // automático salvo los que se pidan.
         PriceList current = PriceList.orDefault(quote.getPriceList());
         PriceList priceList;
         if (request.getPriceList() != null) {
@@ -290,33 +332,57 @@ public class QuoteServiceImp implements QuoteService {
         }
         quote.setPriceList(priceList);
 
-        List<QuoteItem> items = buildItems(quote, request.getTestIds(), quoted, priceList);
+        Map<Long, QuoteItemAdjustmentDTO> adjustments = new HashMap<>();
+        for (QuoteItemAdjustmentDTO adjustment : request.getItemAdjustments() == null
+                ? List.<QuoteItemAdjustmentDTO>of() : request.getItemAdjustments()) {
+            if (adjustment.getTestId() == null) {
+                throw new APIException("Cada descuento de examen debe indicar el examen.");
+            }
+            adjustments.put(adjustment.getTestId(), adjustment);
+        }
+
+        List<QuoteItem> items = buildItems(quote, request.getTestIds(), quoted, priceList, adjustments,
+                lineDiscountResolver.load(today()));
         // Se vacía y se rellena la misma colección: Hibernate la vigila por
         // orphanRemoval y reemplazarla por otra lista rompe el borrado de huérfanos.
         quote.getItems().clear();
         quote.getItems().addAll(items);
 
         BigDecimal subtotal = items.stream()
+                .map(QuoteItem::listPriceOrPrice)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal charged = items.stream()
                 .map(QuoteItem::getPrice)
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
+
+        // Quitar el descuento por edad: al crear, nulo = no; al editar, nulo = como estaba.
+        boolean ageRemoved = request.getRemoveAgeDiscount() != null
+                ? request.getRemoveAgeDiscount()
+                : policy == PricingPolicy.KEEP_QUOTED && quote.isAgeDiscountRemoved();
         AgeDiscountDTO discount = ageDiscountCalculator.discountFor(quote.getPatientAgeInDays(), laboratory);
         BigDecimal percent = discount.getPercent();
         if (policy == PricingPolicy.KEEP_QUOTED
                 && discount.getKind() == quote.getDiscountKind()
-                && quote.getDiscountPercent() != null) {
+                && quote.getDiscountPercent() != null
+                && !quote.isAgeDiscountRemoved()) {
             percent = quote.getDiscountPercent();
         }
-        BigDecimal discountAmount = subtotal
+        ageRemoved = ageRemoved && discount.getKind() != AgeDiscountKind.NONE;
+        if (ageRemoved) percent = BigDecimal.ZERO;
+        BigDecimal discountAmount = charged
                 .multiply(percent)
                 .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
 
         quote.setDiscountKind(discount.getKind());
         quote.setDiscountPercent(percent);
+        quote.setAgeDiscountRemoved(ageRemoved);
         quote.setSubtotal(subtotal);
         quote.setDiscountAmount(discountAmount);
-        quote.setTotal(subtotal.subtract(discountAmount));
+        quote.setTotal(charged.subtract(discountAmount));
 
         String notes = request.getNotes() != null ? request.getNotes().trim() : null;
         quote.setNotes(notes != null && !notes.isEmpty() ? notes : null);
@@ -351,17 +417,18 @@ public class QuoteServiceImp implements QuoteService {
     }
 
     /**
-     * Arma los exámenes en el orden recibido. Los que están en {@code quoted} copian
-     * nombre y precio cotizados (aunque ya no estén en el catálogo); los demás se
-     * toman del catálogo, a su precio en la lista de la cotización.
+     * Arma los exámenes en el orden recibido. Los que están en {@code quoted} y no
+     * traen un descuento pedido copian nombre, precios y descuento cotizados (aunque
+     * ya no estén en el catálogo); los demás se toman del catálogo, a su precio en
+     * la lista de la cotización, con el descuento que toque.
      */
     private List<QuoteItem> buildItems(Quote quote, List<Long> testIds, Map<Long, QuoteItem> quoted,
-                                       PriceList priceList) {
+                                       PriceList priceList, Map<Long, QuoteItemAdjustmentDTO> adjustments,
+                                       LineDiscountResolver.Catalog discounts) {
         if (testIds == null || testIds.isEmpty()) {
             throw new APIException("Debe seleccionar al menos un examen para cotizar");
         }
-        List<Long> fromCatalog = testIds.stream().filter(id -> !quoted.containsKey(id)).distinct().toList();
-        Map<Long, Test> testsById = testRepository.findAllById(fromCatalog).stream()
+        Map<Long, Test> testsById = testRepository.findAllById(testIds.stream().distinct().toList()).stream()
                 .collect(Collectors.toMap(Test::getId, Function.identity()));
         List<QuoteItem> items = new ArrayList<>();
         for (Long testId : testIds) {
@@ -369,17 +436,43 @@ public class QuoteServiceImp implements QuoteService {
             item.setQuote(quote);
             item.setTestId(testId);
             QuoteItem previous = quoted.get(testId);
-            if (previous != null) {
+            QuoteItemAdjustmentDTO adjustment = adjustments.get(testId);
+            if (previous != null && adjustment == null) {
                 item.setTestName(previous.getTestName());
                 item.setPrice(previous.getPrice());
+                item.setListPrice(previous.getListPrice());
+                item.setDiscountId(previous.getDiscountId());
+                item.setDiscountName(previous.getDiscountName());
+                item.setDiscountType(previous.getDiscountType());
+                item.setDiscountValue(previous.getDiscountValue());
+                items.add(item);
+                continue;
+            }
+            Test test = testsById.get(testId);
+            BigDecimal listUnit;
+            if (previous != null) {
+                // Ya cotizado y con otro descuento pedido: se rebaja sobre su precio de
+                // lista cotizado, que se respeta mientras la cotización esté vigente.
+                item.setTestName(previous.getTestName());
+                listUnit = previous.listPriceOrPrice();
             } else {
-                Test test = testsById.get(testId);
                 if (test == null) {
                     throw new APIException("Uno de los exámenes seleccionados ya no está en el catálogo. Recargue la página e intente de nuevo.");
                 }
                 item.setTestName(test.getName());
                 BigDecimal price = test.priceIn(priceList);
-                item.setPrice(price != null ? price.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO);
+                listUnit = price != null ? price.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2);
+            }
+            LineDiscountResolver.Resolution resolution = discounts.resolve(testId, listUnit, null,
+                    adjustment != null ? adjustment.getDiscountMode() : null,
+                    adjustment != null ? adjustment.getDiscountId() : null);
+            item.setListPrice(listUnit);
+            item.setPrice(resolution.chargedUnit());
+            if (resolution.discount() != null) {
+                item.setDiscountId(resolution.discount().discountId());
+                item.setDiscountName(resolution.discount().name());
+                item.setDiscountType(resolution.discount().type());
+                item.setDiscountValue(resolution.discount().value());
             }
             items.add(item);
         }
@@ -464,9 +557,14 @@ public class QuoteServiceImp implements QuoteService {
     private QuoteDTO toDTO(Quote quote) {
         List<QuoteItemDTO> itemDTOs = (quote.getItems() == null ? List.<QuoteItem>of() : quote.getItems())
                 .stream()
-                .map(i -> new QuoteItemDTO(i.getId(), i.getTestId(), i.getTestName(), i.getPrice()))
+                .map(i -> new QuoteItemDTO(i.getId(), i.getTestId(), i.getTestName(), i.getPrice(),
+                        i.listPriceOrPrice(), i.getDiscountId(), i.getDiscountName(), i.getDiscountType(),
+                        i.getDiscountValue()))
                 .toList();
-        AgeDiscountKind kind = quote.getDiscountKind() != null ? quote.getDiscountKind() : AgeDiscountKind.NONE;
+        // Con el descuento por edad quitado, la cotización se muestra sin él (spec
+        // discount-catalog); el tramo queda guardado como registro.
+        AgeDiscountKind kind = quote.getDiscountKind() != null && !quote.isAgeDiscountRemoved()
+                ? quote.getDiscountKind() : AgeDiscountKind.NONE;
         QuoteStatus status = QuoteStatus.of(quote);
         QuoteDTO dto = new QuoteDTO();
         dto.setId(quote.getId());
@@ -485,6 +583,11 @@ public class QuoteServiceImp implements QuoteService {
         dto.setPriceList(priceList);
         dto.setPriceListLabel(priceList.getLabel());
         dto.setSubtotal(quote.getSubtotal());
+        BigDecimal chargedLines = (quote.getItems() == null ? List.<QuoteItem>of() : quote.getItems()).stream()
+                .map(QuoteItem::getPrice).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+        dto.setItemDiscountAmount(quote.getSubtotal() != null
+                ? quote.getSubtotal().subtract(chargedLines).setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO);
+        dto.setAgeDiscountRemoved(quote.isAgeDiscountRemoved());
         dto.setDiscountAmount(quote.getDiscountAmount());
         dto.setTotal(quote.getTotal());
         dto.setItems(itemDTOs);

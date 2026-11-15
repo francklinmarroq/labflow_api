@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 import marroquinsoftware.labflowapi.model.PriceList;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -37,10 +38,27 @@ public class InvoiceDraftRequest {
      */
     private PriceList priceList;
 
+    /** Órdenes a las que se les quita a mano el descuento por edad (spec discount-catalog). */
+    private List<Long> removeAgeDiscountOrderIds;
+
+    /**
+     * Fecha con que se va a emitir; null = hoy. Solo decide qué descuentos están
+     * vigentes, para que la vista previa de una factura antedatada coincida con la
+     * emisión.
+     */
+    private LocalDate issueDate;
+
+    /** Forma con lista de precios, anterior a los descuentos. */
+    public InvoiceDraftRequest(List<Long> orderIds, List<InvoiceTestLineRequest> tests,
+                               List<InvoiceConceptRequest> concepts, InvoiceRecipientDTO recipient,
+                               List<InvoiceItemPriceDTO> itemPrices, BigDecimal total, PriceList priceList) {
+        this(orderIds, tests, concepts, recipient, itemPrices, total, priceList, null, null);
+    }
+
     /** Forma anterior a las listas de precios (la del destinatario); la usan los tests existentes. */
     public InvoiceDraftRequest(List<Long> orderIds, List<InvoiceTestLineRequest> tests,
                                List<InvoiceConceptRequest> concepts, InvoiceRecipientDTO recipient,
                                List<InvoiceItemPriceDTO> itemPrices, BigDecimal total) {
-        this(orderIds, tests, concepts, recipient, itemPrices, total, null);
+        this(orderIds, tests, concepts, recipient, itemPrices, total, null, null, null);
     }
 }

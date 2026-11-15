@@ -34,7 +34,12 @@ public class QuoteDTO {
     /** Lista de precios con que se cotizó; las anteriores a las listas vienen como DEFAULT. */
     private PriceList priceList;
     private String priceListLabel;
+    /** Suma de los precios de lista de las líneas. */
     private BigDecimal subtotal;
+    /** Rebaja de los descuentos del catálogo en las líneas (subtotal − lo cobrado por ellas). */
+    private BigDecimal itemDiscountAmount;
+    /** Se le quitó a mano el descuento por edad; entonces discountKind viene como NONE. */
+    private boolean ageDiscountRemoved;
     private BigDecimal discountAmount;
     private BigDecimal total;
     private List<QuoteItemDTO> items;

@@ -55,6 +55,7 @@ public class InvoiceServiceImp implements InvoiceService {
     @Autowired private UserRepository userRepository;
     @Autowired private InvoiceOrderRepository invoiceOrderRepository;
     @Autowired private TestRepository testRepository;
+    @Autowired private LineDiscountResolver lineDiscountResolver;
 
     /**
      * Nombre para mostrar de quien hizo una acción (emitir/anular): el nombre de la
@@ -76,7 +77,7 @@ public class InvoiceServiceImp implements InvoiceService {
         LabOrder order = labOrderRepository.findById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("LabOrder", "orderId", orderId));
         DraftInput input = new DraftInput(List.of(orderId), List.of(), List.of(), null, List.of(),
-                null, null, null, null);
+                null, null, null, null, List.of(), LocalDate.now(LAB_ZONE));
         Draft draft = buildDraft(input, laboratory, false);
         Customer customer = order.getCustomer();
         Invoice existing = invoiceOrderRepository.findLiveInvoiceOfOrder(orderId).orElse(null);
@@ -105,13 +106,14 @@ public class InvoiceServiceImp implements InvoiceService {
         Laboratory laboratory = currentLaboratory();
         DraftInput input = new DraftInput(request.getOrderIds(), request.getTests(), request.getConcepts(),
                 request.getRecipient(), request.getItemPrices(), null, null, request.getTotal(),
-                request.getPriceList());
+                request.getPriceList(), request.getRemoveAgeDiscountOrderIds(),
+                request.getIssueDate() != null ? request.getIssueDate() : LocalDate.now(LAB_ZONE));
         Draft draft = buildDraft(input, laboratory, true);
         return new InvoiceDraftPreviewDTO(
                 draft.itemDTOs(),
                 draft.orders().stream().map(g -> new InvoiceOrderDTO(g.order().getId(), g.order().getOrderNumber(),
                         g.customer().getId(), g.customer().getName(), g.kind(), g.kind().getLabel(), g.percent(),
-                        g.charged(), g.ruleDiscount())).toList(),
+                        g.charged(), g.ruleDiscount(), g.ageDiscountRemoved())).toList(),
                 draft.recipient().name(),
                 draft.recipient().rtn(),
                 draft.patientName(),
@@ -143,9 +145,13 @@ public class InvoiceServiceImp implements InvoiceService {
         if (request.getOrderId() != null && !orderIds.contains(request.getOrderId())) {
             orderIds.add(0, request.getOrderId());
         }
+        // Los descuentos del catálogo se resuelven con la fecha de emisión, aunque la
+        // factura esté antedatada (spec discount-catalog).
+        LocalDate discountDate = request.getIssueDate() != null ? request.getIssueDate() : LocalDate.now(LAB_ZONE);
         DraftInput input = new DraftInput(orderIds, request.getTests(), request.getConcepts(),
                 request.getRecipient(), request.getItemPrices(), request.getBillingClientId(),
-                request.getCustomerRtn(), request.getTotal(), request.getPriceList());
+                request.getCustomerRtn(), request.getTotal(), request.getPriceList(),
+                request.getRemoveAgeDiscountOrderIds(), discountDate);
 
         // Todo lo que puede fallar (órdenes ya facturadas, precios, conceptos,
         // destinatario, totales) se resuelve aquí, ANTES de tocar el correlativo
@@ -166,6 +172,12 @@ public class InvoiceServiceImp implements InvoiceService {
             item.setQuantity(line.quantity());
             item.setListPrice(line.listUnit());
             item.setPrice(line.chargedUnit());
+            if (line.discount() != null) {
+                item.setDiscountId(line.discount().discountId());
+                item.setDiscountName(line.discount().name());
+                item.setDiscountType(line.discount().type());
+                item.setDiscountValue(line.discount().value());
+            }
             items.add(item);
         }
         invoice.setItems(items);
@@ -181,6 +193,7 @@ public class InvoiceServiceImp implements InvoiceService {
             io.setAgePercent(group.percent());
             io.setChargedAmount(group.charged());
             io.setAgeDiscountAmount(group.ruleDiscount());
+            io.setAgeDiscountRemoved(group.ageDiscountRemoved());
             invoiceOrders.add(io);
         }
         invoice.setInvoiceOrders(invoiceOrders);
@@ -301,19 +314,20 @@ public class InvoiceServiceImp implements InvoiceService {
     private record DraftInput(List<Long> orderIds, List<InvoiceTestLineRequest> tests,
                               List<InvoiceConceptRequest> concepts, InvoiceRecipientDTO recipient,
                               List<InvoiceItemPriceDTO> itemPrices, Long legacyBillingClientId,
-                              String legacyCustomerRtn, BigDecimal requestedTotal, PriceList priceList) {
+                              String legacyCustomerRtn, BigDecimal requestedTotal, PriceList priceList,
+                              List<Long> removeAgeDiscountOrderIds, LocalDate discountDate) {
     }
 
     /** Una línea de la factura ya agrupada; precios unitarios. */
     private record DraftLine(InvoiceItemType type, Long testId, String name, BigDecimal quantity,
-                             BigDecimal listUnit, BigDecimal chargedUnit) {
+                             BigDecimal listUnit, BigDecimal chargedUnit, LineDiscountResolver.Applied discount) {
         BigDecimal listAmount() { return listUnit.multiply(quantity).setScale(2, RoundingMode.HALF_UP); }
         BigDecimal amount() { return chargedUnit.multiply(quantity).setScale(2, RoundingMode.HALF_UP); }
     }
 
     /** Una orden de la factura con lo que se cobra por sus exámenes y su descuento por edad. */
     private record OrderGroup(LabOrder order, Customer customer, AgeDiscountKind kind, BigDecimal percent,
-                              BigDecimal charged, BigDecimal ruleDiscount) {
+                              BigDecimal charged, BigDecimal ruleDiscount, boolean ageDiscountRemoved) {
     }
 
     /** A nombre de quién sale la factura, ya resuelto. */
@@ -324,8 +338,14 @@ public class InvoiceServiceImp implements InvoiceService {
                          Customer customer, String patientName, BigDecimal subtotal, Totals totals,
                          AgeDiscountKind discountKind, BigDecimal discountPercent, PriceList priceList) {
         List<InvoiceItemDTO> itemDTOs() {
-            return lines.stream().map(l -> new InvoiceItemDTO(null, l.testId(), null, l.name(), l.listUnit(),
-                    l.chargedUnit(), l.quantity(), l.type(), l.amount())).toList();
+            return lines.stream().map(l -> {
+                LineDiscountResolver.Applied d = l.discount();
+                return new InvoiceItemDTO(null, l.testId(), null, l.name(), l.listUnit(), l.chargedUnit(),
+                        l.quantity(), l.type(), l.amount(),
+                        d != null ? d.discountId() : null, d != null ? d.name() : null,
+                        d != null ? d.type() : null, d != null ? d.value() : null,
+                        d != null ? d.automatic() : null);
+            }).toList();
         }
     }
 
@@ -352,9 +372,11 @@ public class InvoiceServiceImp implements InvoiceService {
             orders.add(order);
         }
 
-        // 2. Precios especiales por examen del catálogo. La forma vieja los manda
-        //    por examen de la orden (labTestId): se traducen a su examen.
+        // 2. Ajustes por examen del catálogo: precio especial y/o qué hacer con el
+        //    descuento del catálogo de su línea. La forma vieja los manda por examen
+        //    de la orden (labTestId): se traducen a su examen.
         Map<Long, BigDecimal> specialPrices = new HashMap<>();
+        Map<Long, InvoiceItemPriceDTO> discountChoices = new HashMap<>();
         for (InvoiceItemPriceDTO adjustment : input.itemPrices() == null
                 ? List.<InvoiceItemPriceDTO>of() : input.itemPrices()) {
             Long testId = adjustment.getTestId();
@@ -367,10 +389,15 @@ public class InvoiceServiceImp implements InvoiceService {
                         .orElseThrow(() -> new APIException(
                                 "Hay un precio especial para un examen que no está en la factura."));
             }
-            if (testId == null || adjustment.getPrice() == null) {
-                throw new APIException("Cada precio especial debe indicar el examen y el precio.");
+            if (testId == null || (adjustment.getPrice() == null && adjustment.getDiscountMode() == null)) {
+                throw new APIException("Cada ajuste de examen debe indicar el examen y su precio o su descuento.");
             }
-            specialPrices.put(testId, adjustment.getPrice().setScale(2, RoundingMode.HALF_UP));
+            if (adjustment.getPrice() != null) {
+                specialPrices.put(testId, adjustment.getPrice().setScale(2, RoundingMode.HALF_UP));
+            }
+            if (adjustment.getDiscountMode() != null) {
+                discountChoices.put(testId, adjustment);
+            }
         }
 
         // 3. Unidades por examen: las de cada orden y las de los exámenes sueltos.
@@ -405,6 +432,11 @@ public class InvoiceServiceImp implements InvoiceService {
                 throw new APIException("Hay un precio especial para un examen que no está en la factura.");
             }
         }
+        for (Long testId : discountChoices.keySet()) {
+            if (!unitsByTest.containsKey(testId)) {
+                throw new APIException("Hay un descuento para un examen que no está en la factura.");
+            }
+        }
 
         // 4. Líneas de examen, al precio de la lista de la factura o con el precio
         //    especial del examen, que no puede superarlo.
@@ -412,6 +444,10 @@ public class InvoiceServiceImp implements InvoiceService {
         orders.forEach(o -> orderPatientIds.add(o.getCustomer().getId()));
         PriceList priceList = resolvePriceList(input,
                 orderPatientIds.size() == 1 ? orders.get(0).getCustomer() : null);
+        //    Sin precio especial, la línea lleva el descuento del catálogo que toque
+        //    (el automático, el elegido o ninguno), con la fecha de emisión.
+        LineDiscountResolver.Catalog discounts = lineDiscountResolver.load(
+                input.discountDate() != null ? input.discountDate() : LocalDate.now(LAB_ZONE));
         List<DraftLine> lines = new ArrayList<>();
         Map<Long, BigDecimal> chargedUnitByTest = new HashMap<>();
         for (Map.Entry<Long, BigDecimal> entry : unitsByTest.entrySet()) {
@@ -419,14 +455,18 @@ public class InvoiceServiceImp implements InvoiceService {
             BigDecimal listPrice = test.priceIn(priceList);
             BigDecimal listUnit = listPrice != null
                     ? listPrice.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2);
-            BigDecimal chargedUnit = specialPrices.getOrDefault(test.getId(), listUnit);
-            if (chargedUnit.compareTo(listUnit) > 0) {
-                throw new APIException("El precio de «" + test.getName() + "» (L " + chargedUnit
+            BigDecimal special = specialPrices.get(test.getId());
+            if (special != null && special.compareTo(listUnit) > 0) {
+                throw new APIException("El precio de «" + test.getName() + "» (L " + special
                         + ") no puede superar el de la lista " + priceList.getLabel() + " (L " + listUnit + ").");
             }
+            InvoiceItemPriceDTO choice = discountChoices.get(test.getId());
+            LineDiscountResolver.Resolution resolution = discounts.resolve(test.getId(), listUnit, special,
+                    choice != null ? choice.getDiscountMode() : null, choice != null ? choice.getDiscountId() : null);
+            BigDecimal chargedUnit = resolution.chargedUnit();
             chargedUnitByTest.put(test.getId(), chargedUnit);
             lines.add(new DraftLine(InvoiceItemType.EXAMEN, test.getId(), test.getName(),
-                    entry.getValue(), listUnit, chargedUnit));
+                    entry.getValue(), listUnit, chargedUnit, resolution.discount()));
         }
 
         // 5. Conceptos libres: cada uno su línea, sin agruparse entre sí.
@@ -446,7 +486,7 @@ public class InvoiceServiceImp implements InvoiceService {
             }
             BigDecimal unit = concept.getUnitPrice().setScale(2, RoundingMode.HALF_UP);
             DraftLine line = new DraftLine(InvoiceItemType.CONCEPTO, null, description,
-                    concept.getQuantity().setScale(3, RoundingMode.HALF_UP), unit, unit);
+                    concept.getQuantity().setScale(3, RoundingMode.HALF_UP), unit, unit, null);
             lines.add(line);
             conceptsCharged = conceptsCharged.add(line.amount());
         }
@@ -454,8 +494,11 @@ public class InvoiceServiceImp implements InvoiceService {
             throw new APIException("La factura necesita al menos una línea: una orden, un examen o un concepto.");
         }
 
-        // 6. Descuento por edad por orden, según su propio paciente. Los exámenes
-        //    sueltos y los conceptos forman un grupo sin descuento.
+        // 6. Descuento por edad por orden, según su propio paciente, salvo en las
+        //    órdenes a las que se les quitó a mano. Los exámenes sueltos y los
+        //    conceptos forman un grupo sin descuento.
+        java.util.Set<Long> ageRemoved = new java.util.HashSet<>(input.removeAgeDiscountOrderIds() == null
+                ? List.of() : input.removeAgeDiscountOrderIds());
         List<OrderGroup> groups = new ArrayList<>();
         List<InvoiceTotalsCalculator.AgeGroup> ageGroups = new ArrayList<>();
         for (LabOrder order : orders) {
@@ -466,10 +509,12 @@ public class InvoiceServiceImp implements InvoiceService {
             charged = charged.setScale(2, RoundingMode.HALF_UP);
             Customer patient = order.getCustomer();
             AgeDiscountDTO discount = ageDiscountCalculator.discountFor(patient.getAgeInDays(), laboratory);
-            BigDecimal percent = discount.getPercent() != null ? discount.getPercent() : BigDecimal.ZERO;
+            boolean removed = ageRemoved.contains(order.getId()) && discount.getKind() != AgeDiscountKind.NONE;
+            BigDecimal percent = removed || discount.getPercent() == null ? BigDecimal.ZERO : discount.getPercent();
             InvoiceTotalsCalculator.AgeGroup ageGroup = new InvoiceTotalsCalculator.AgeGroup(charged, percent);
             ageGroups.add(ageGroup);
-            groups.add(new OrderGroup(order, patient, discount.getKind(), percent, charged, ageGroup.ruleDiscount()));
+            groups.add(new OrderGroup(order, patient, discount.getKind(), percent, charged, ageGroup.ruleDiscount(),
+                    removed));
         }
         BigDecimal looseCharged = conceptsCharged;
         for (Map.Entry<Long, BigDecimal> units : looseUnits.entrySet()) {
@@ -1032,7 +1077,8 @@ public class InvoiceServiceImp implements InvoiceService {
                         i.listPriceOrPrice(), i.getPrice(),
                         i.getQuantity() != null ? i.getQuantity() : BigDecimal.ONE,
                         i.getItemType() != null ? i.getItemType() : InvoiceItemType.EXAMEN,
-                        i.amount()))
+                        i.amount(), i.getDiscountId(), i.getDiscountName(), i.getDiscountType(),
+                        i.getDiscountValue(), null))
                 .toList();
         List<InvoiceOrder> invoiceOrders = invoice.getInvoiceOrders() == null
                 ? List.of() : invoice.getInvoiceOrders();
@@ -1041,7 +1087,8 @@ public class InvoiceServiceImp implements InvoiceService {
                         io.getCustomer() != null ? io.getCustomer().getId() : null, io.getPatientName(),
                         io.getAgeDiscountKind(),
                         io.getAgeDiscountKind() != null ? io.getAgeDiscountKind().getLabel() : null,
-                        io.getAgePercent(), io.getChargedAmount(), io.getAgeDiscountAmount()))
+                        io.getAgePercent(), io.getChargedAmount(), io.getAgeDiscountAmount(),
+                        io.isAgeDiscountRemoved()))
                 .toList();
         // La forma vieja (una orden por factura) sigue llenándose cuando hay
         // exactamente una, para las pantallas y clientes que la leen.

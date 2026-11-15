@@ -107,6 +107,9 @@ public class InvoiceRequest {
      */
     private PriceList priceList;
 
+    /** Órdenes a las que se les quita a mano el descuento por edad (spec discount-catalog). */
+    private List<Long> removeAgeDiscountOrderIds;
+
     /** Forma vieja, de una sola orden; la usan los clientes y tests anteriores. */
     public InvoiceRequest(Long orderId, SaleCondition saleCondition, Long billingClientId, String customerRtn,
                           List<InvoiceItemPriceDTO> itemPrices, BigDecimal total, LocalDate issueDate,

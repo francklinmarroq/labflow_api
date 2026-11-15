@@ -38,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
 @Import({LabTestServiceImp.class, LabOrderServiceImp.class,
         // Lo necesita LabOrderServiceImp para cerrar la cotización de la que sale una orden.
-        QuoteServiceImp.class, OrderTagServiceImp.class,
+        QuoteServiceImp.class, LineDiscountResolver.class, OrderTagServiceImp.class,
         ReferringPhysicianServiceImp.class, TestMethodServiceImp.class,
         TestRunServiceImp.class, InvoiceServiceImp.class, JournalServiceImp.class,
         AccountSeeder.class, CaiNumberService.class, AgeDiscountCalculator.class,
@@ -81,6 +81,7 @@ class InvoiceCompositionTest {
     @Autowired OrderTagRepository orderTagRepository;
     @Autowired JournalEntryRepository journalEntryRepository;
     @Autowired InvoiceRepository invoiceRepository;
+    @Autowired DiscountRepository discountRepository;
 
     private Customer young;
     private Customer elder;      // tercera edad: 10 %
@@ -521,6 +522,195 @@ class InvoiceCompositionTest {
         assertAmount(preview.getDiscountAmount().toPlainString(), invoice.getDiscountAmount());
         assertAmount(preview.getTotal().toPlainString(), invoice.getTotal());
         assertAmount("550.00", invoice.getSubtotal());
+    }
+
+    // --- Descuentos del catálogo (spec discount-catalog) -----------------------------
+
+    private Discount newDiscount(String name, DiscountType type, String value, LocalDate from, LocalDate to,
+                                 marroquinsoftware.labflowapi.model.Test... tests) {
+        Discount d = new Discount();
+        d.setName(name);
+        d.setNormalizedName(name.toLowerCase());
+        d.setType(type);
+        d.setValue(new BigDecimal(value));
+        d.setValidFrom(from);
+        d.setValidTo(to);
+        for (marroquinsoftware.labflowapi.model.Test t : tests) d.getTestIds().add(t.getId());
+        return discountRepository.save(d);
+    }
+
+    private static InvoiceItemPriceDTO discountChoice(marroquinsoftware.labflowapi.model.Test t, DiscountMode mode,
+                                                      Discount d) {
+        return new InvoiceItemPriceDTO(null, t.getId(), null, mode, d != null ? d.getId() : null);
+    }
+
+    private InvoiceDTO issueWith(InvoiceRecipientDTO recipient, List<InvoiceItemPriceDTO> adjustments,
+                                 List<Long> removeAge, LocalDate issueDate, LabOrder... orders) {
+        InvoiceRequest request = new InvoiceRequest();
+        request.setOrderIds(java.util.Arrays.stream(orders).map(LabOrder::getId).toList());
+        request.setRecipient(recipient);
+        request.setItemPrices(adjustments);
+        request.setRemoveAgeDiscountOrderIds(removeAge);
+        request.setIssueDate(issueDate);
+        request.setSaleCondition(SaleCondition.CREDITO);
+        return invoiceService.createInvoice(request);
+    }
+
+    private static final LocalDate TODAY = LocalDate.now(marroquinsoftware.labflowapi.config.AppConstants.LAB_ZONE);
+
+    @Test
+    void anExamInAPromotionGetsItAutomatically() {
+        newDiscount("Descuento especial", DiscountType.PERCENT, "25", TODAY.minusDays(5), TODAY.plusDays(5), hemograma);
+
+        InvoiceDTO invoice = issueOrders(null, order(young, hemograma, glucosa));
+
+        InvoiceItemDTO hemo = line(invoice, "Hemograma");
+        assertAmount("500.00", hemo.getListPrice());
+        assertAmount("375.00", hemo.getPrice());
+        assertEquals("Descuento especial", hemo.getDiscountName());
+        assertEquals(DiscountType.PERCENT, hemo.getDiscountType());
+        assertAmount("25.00", hemo.getDiscountValue());
+        assertNull(line(invoice, "Glucosa").getDiscountName(), "Glucosa no está en el descuento");
+        assertAmount("125.00", invoice.getItemDiscountAmount());
+        assertAmount("525.00", invoice.getTotal());
+    }
+
+    @Test
+    void aPromotionOutsideItsValidityIsNotApplied() {
+        newDiscount("Descuento especial", DiscountType.PERCENT, "25", TODAY.minusDays(30), TODAY.minusDays(1),
+                hemograma);
+
+        InvoiceDTO invoice = issueOrders(null, order(young, hemograma));
+
+        assertNull(line(invoice, "Hemograma").getDiscountName());
+        assertAmount("500.00", invoice.getTotal());
+    }
+
+    @Test
+    void aDiscountThatNeverExpiresCanBeChosenForAnyExam() {
+        Discount convenio = newDiscount("Convenio médico", DiscountType.AMOUNT, "50", null, null);
+
+        InvoiceDTO invoice = issueWith(null, List.of(discountChoice(glucosa, DiscountMode.MANUAL, convenio)), null,
+                null, order(young, glucosa));
+
+        assertAmount("100.00", line(invoice, "Glucosa").getPrice());
+        assertEquals("Convenio médico", line(invoice, "Glucosa").getDiscountName());
+    }
+
+    @Test
+    void theAutomaticDiscountCanBeRemoved() {
+        newDiscount("Descuento especial", DiscountType.PERCENT, "25", null, null, hemograma);
+
+        InvoiceDTO invoice = issueWith(null, List.of(discountChoice(hemograma, DiscountMode.NONE, null)), null,
+                null, order(young, hemograma));
+
+        assertAmount("500.00", line(invoice, "Hemograma").getPrice());
+        assertNull(line(invoice, "Hemograma").getDiscountName());
+    }
+
+    @Test
+    void anExpiredManualDiscountIsRejectedWithoutSpendingACaiNumber() {
+        Discount expired = newDiscount("Navidad pasada", DiscountType.PERCENT, "10", TODAY.minusDays(30),
+                TODAY.minusDays(1));
+        LabOrder a = order(young, glucosa);
+
+        APIException ex = assertThrows(APIException.class, () -> issueWith(null,
+                List.of(discountChoice(glucosa, DiscountMode.MANUAL, expired)), null, null, a));
+        assertTrue(ex.getMessage().contains("Navidad pasada"), ex.getMessage());
+        assertEquals("000-001-01-00000001", nextInvoiceNumberProbe());
+    }
+
+    @Test
+    void anAntedatedInvoiceUsesTheDiscountsValidOnItsIssueDate() {
+        newDiscount("Descuento especial", DiscountType.PERCENT, "25", TODAY.minusDays(10), TODAY.minusDays(5),
+                hemograma);
+
+        InvoiceDTO invoice = issueWith(null, null, null, TODAY.minusDays(7), order(young, hemograma));
+
+        assertEquals("Descuento especial", line(invoice, "Hemograma").getDiscountName());
+        assertAmount("375.00", invoice.getTotal());
+    }
+
+    // Spec: si no se quita, el descuento por edad va sobre lo que queda después
+    // del descuento de la línea.
+    @Test
+    void theAgeDiscountStacksOnTopWhenNotRemoved() {
+        newDiscount("Descuento especial", DiscountType.PERCENT, "25", null, null, hemograma);
+
+        InvoiceDTO invoice = issueOrders(null, order(elder, hemograma));
+
+        assertAmount("375.00", line(invoice, "Hemograma").getPrice());
+        assertAmount("37.50", invoice.getDiscountAmount(), "10 % de L 375");
+        assertAmount("337.50", invoice.getTotal());
+    }
+
+    @Test
+    void theAgeDiscountCanBeReplacedByAnotherOne() {
+        Discount convenio = newDiscount("Convenio médico", DiscountType.AMOUNT, "50", null, null);
+        LabOrder a = order(elder, hemograma, glucosa);
+
+        InvoiceDTO invoice = issueWith(null, List.of(discountChoice(hemograma, DiscountMode.MANUAL, convenio),
+                discountChoice(glucosa, DiscountMode.MANUAL, convenio)), List.of(a.getId()), null, a);
+
+        assertAmount("0.00", invoice.getDiscountAmount(), "sin descuento por edad");
+        assertEquals(AgeDiscountKind.NONE, invoice.getDiscountKind());
+        assertAmount("550.00", invoice.getTotal(), "450 + 100");
+        InvoiceOrderDTO ref = invoice.getOrders().get(0);
+        assertTrue(ref.isAgeDiscountRemoved());
+        assertEquals(AgeDiscountKind.THIRD_AGE, ref.getAgeDiscountKind(), "queda registrado cuál se quitó");
+    }
+
+    @Test
+    void theAgeDiscountIsRemovedOnlyWhereAsked() {
+        LabOrder first = order(elder, glucosa);
+        LabOrder second = order(veryOld, glucosa);
+
+        InvoiceDTO invoice = issueWith(toCompany(company), null, List.of(first.getId()), null, first, second);
+
+        assertAmount("30.00", invoice.getDiscountAmount(), "solo el 20 % de la segunda");
+        InvoiceOrderDTO a = invoice.getOrders().stream().filter(o -> o.getOrderId().equals(first.getId()))
+                .findFirst().orElseThrow();
+        InvoiceOrderDTO b = invoice.getOrders().stream().filter(o -> o.getOrderId().equals(second.getId()))
+                .findFirst().orElseThrow();
+        assertTrue(a.isAgeDiscountRemoved());
+        assertAmount("0.00", a.getAgeDiscountAmount());
+        assertFalse(b.isAgeDiscountRemoved());
+        assertAmount("30.00", b.getAgeDiscountAmount());
+    }
+
+    @Test
+    void draftPreviewWithDiscountsMatchesTheIssuedInvoice() {
+        Discount convenio = newDiscount("Convenio médico", DiscountType.AMOUNT, "50", null, null);
+        newDiscount("Descuento especial", DiscountType.PERCENT, "25", null, null, hemograma);
+        LabOrder a = order(elder, hemograma, glucosa);
+        List<InvoiceItemPriceDTO> adjustments = List.of(discountChoice(glucosa, DiscountMode.MANUAL, convenio));
+
+        InvoiceDraftRequest draft = new InvoiceDraftRequest(List.of(a.getId()), null, null, toPatient(elder),
+                adjustments, null, null, List.of(), null);
+        InvoiceDraftPreviewDTO preview = invoiceService.previewDraft(draft);
+        InvoiceDTO invoice = issueWith(toPatient(elder), adjustments, List.of(), null, a);
+
+        assertEquals(Boolean.TRUE, preview.getItems().stream().filter(i -> i.getTestName().equals("Hemograma"))
+                .findFirst().orElseThrow().getDiscountAutomatic());
+        assertEquals(Boolean.FALSE, preview.getItems().stream().filter(i -> i.getTestName().equals("Glucosa"))
+                .findFirst().orElseThrow().getDiscountAutomatic());
+        assertAmount(preview.getSubtotal().toPlainString(), invoice.getSubtotal());
+        assertAmount(preview.getItemDiscountAmount().toPlainString(), invoice.getItemDiscountAmount());
+        assertAmount(preview.getDiscountAmount().toPlainString(), invoice.getDiscountAmount());
+        assertAmount(preview.getTotal().toPlainString(), invoice.getTotal());
+    }
+
+    @Test
+    void editingTheDiscountAfterIssuingDoesNotChangeTheInvoice() {
+        Discount promo = newDiscount("Descuento especial", DiscountType.PERCENT, "25", null, null, hemograma);
+        InvoiceDTO issued = issueOrders(null, order(young, hemograma));
+
+        promo.setValue(new BigDecimal("30"));
+        discountRepository.save(promo);
+
+        InvoiceItemDTO hemo = line(invoiceService.getInvoice(issued.getId()), "Hemograma");
+        assertAmount("25.00", hemo.getDiscountValue());
+        assertAmount("375.00", hemo.getPrice());
     }
 
     // --- La factura compartida desde cada orden -------------------------------------

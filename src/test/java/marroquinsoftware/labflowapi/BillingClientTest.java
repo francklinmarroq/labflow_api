@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
-@Import({BillingClientServiceImp.class, InvoiceServiceImp.class, JournalServiceImp.class,
+@Import({BillingClientServiceImp.class, InvoiceServiceImp.class, LineDiscountResolver.class, JournalServiceImp.class,
         AccountSeeder.class, CaiNumberService.class, AgeDiscountCalculator.class,
         InvoiceTotalsCalculator.class, AmountInWordsConverter.class,
         TenantIdentifierResolver.class, BillingClientTest.TestBeans.class})

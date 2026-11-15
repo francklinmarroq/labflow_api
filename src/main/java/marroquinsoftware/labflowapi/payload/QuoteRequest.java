@@ -46,4 +46,13 @@ public class QuoteRequest {
      * defecto" si no está registrado); al editar, nula = se conserva la que tenía.
      */
     private PriceList priceList;
+
+    /** Descuento del catálogo por examen; ver {@link QuoteItemAdjustmentDTO}. */
+    private List<QuoteItemAdjustmentDTO> itemAdjustments;
+
+    /**
+     * Quitar el descuento por edad del paciente (spec discount-catalog). Al crear,
+     * nulo = no; al editar, nulo = se conserva lo que tenía.
+     */
+    private Boolean removeAgeDiscount;
 }

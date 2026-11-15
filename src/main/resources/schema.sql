@@ -688,3 +688,52 @@ alter table if exists billing_clients add column if not exists price_list varcha
 alter table if exists customer add column if not exists price_list varchar(255);
 alter table if exists invoices add column if not exists price_list varchar(255);
 alter table if exists quotes add column if not exists price_list varchar(255);
+
+-- Catálogo de descuentos (change catalogo-descuentos).
+--
+-- discounts: nombre único por laboratorio sin distinguir mayúsculas ni tildes
+-- (normalized_name), tipo PERCENT | AMOUNT, valor y vigencia opcional (ambas
+-- fechas nulas = no vence). discount_tests: exámenes que reciben el descuento
+-- solos mientras está vigente; test_id plano, sin FK, como quote_item.test_id.
+--
+-- invoice_items / quote_item: el descuento aplicado a la línea, congelado al
+-- emitir (id, nombre, tipo y valor). quote_item.list_price: precio de lista
+-- antes del descuento (nulo en las cotizaciones viejas = price).
+--
+-- invoice_orders / quotes.age_discount_removed: se quitó a mano el descuento por
+-- edad. Nace en false para todo lo existente.
+create table if not exists discounts (
+  id bigserial primary key,
+  laboratory_id bigint,
+  name varchar(150) not null,
+  normalized_name varchar(150) not null,
+  type varchar(16) not null,
+  discount_value numeric(12,2) not null,
+  valid_from date,
+  valid_to date,
+  active boolean not null default true
+);
+create unique index if not exists uk_discount_name_per_lab on discounts (laboratory_id, normalized_name);
+alter table if exists discounts drop constraint if exists discounts_type_check;
+alter table if exists discounts add constraint discounts_type_check check (type in ('PERCENT', 'AMOUNT'));
+create table if not exists discount_tests (
+  discount_id bigint not null references discounts (id),
+  test_id bigint not null,
+  primary key (discount_id, test_id)
+);
+create index if not exists ix_discount_tests_test on discount_tests (test_id);
+alter table if exists invoice_items add column if not exists discount_id bigint;
+alter table if exists invoice_items add column if not exists discount_name varchar(150);
+alter table if exists invoice_items add column if not exists discount_type varchar(16);
+alter table if exists invoice_items add column if not exists discount_value numeric(12,2);
+alter table if exists quote_item add column if not exists discount_id bigint;
+alter table if exists quote_item add column if not exists discount_name varchar(150);
+alter table if exists quote_item add column if not exists discount_type varchar(16);
+alter table if exists quote_item add column if not exists discount_value numeric(12,2);
+alter table if exists quote_item add column if not exists list_price numeric(12,2);
+alter table if exists invoice_orders add column if not exists age_discount_removed boolean default false;
+update invoice_orders set age_discount_removed = false where age_discount_removed is null;
+alter table if exists invoice_orders alter column age_discount_removed set not null;
+alter table if exists quotes add column if not exists age_discount_removed boolean default false;
+update quotes set age_discount_removed = false where age_discount_removed is null;
+alter table if exists quotes alter column age_discount_removed set not null;

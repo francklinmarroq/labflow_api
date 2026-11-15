@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import marroquinsoftware.labflowapi.model.DiscountType;
 import marroquinsoftware.labflowapi.model.InvoiceItemType;
 
 import java.math.BigDecimal;
@@ -26,4 +27,22 @@ public class InvoiceItemDTO {
     private InvoiceItemType itemType;
     /** Importe cobrado de la línea: precio × cantidad. */
     private BigDecimal amount;
+
+    /**
+     * Descuento del catálogo aplicado a la línea (nulos si no lleva). En la vista
+     * previa {@code discountAutomatic} dice si se aplicó solo; en una factura
+     * emitida viene nulo.
+     */
+    private Long discountId;
+    private String discountName;
+    private DiscountType discountType;
+    private BigDecimal discountValue;
+    private Boolean discountAutomatic;
+
+    /** Línea sin descuento del catálogo (concepto, o factura anterior a los descuentos). */
+    public InvoiceItemDTO(Long id, Long testId, Long labTestId, String testName, BigDecimal listPrice,
+                          BigDecimal price, BigDecimal quantity, InvoiceItemType itemType, BigDecimal amount) {
+        this(id, testId, labTestId, testName, listPrice, price, quantity, itemType, amount,
+                null, null, null, null, null);
+    }
 }

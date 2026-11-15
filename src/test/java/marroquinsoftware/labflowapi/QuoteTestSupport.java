@@ -1,5 +1,6 @@
 package marroquinsoftware.labflowapi;
 
+import marroquinsoftware.labflowapi.service.LineDiscountResolver;
 import marroquinsoftware.labflowapi.config.AppConstants;
 import marroquinsoftware.labflowapi.model.Customer;
 import marroquinsoftware.labflowapi.model.Laboratory;
@@ -43,7 +44,7 @@ import java.util.List;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
-@Import({QuoteServiceImp.class, AgeDiscountCalculator.class,
+@Import({QuoteServiceImp.class, LineDiscountResolver.class, AgeDiscountCalculator.class,
         // Para convertir cotizaciones en órdenes.
         LabOrderServiceImp.class, OrderTagServiceImp.class, ReferringPhysicianServiceImp.class,
         TenantIdentifierResolver.class})

@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import org.hibernate.annotations.BatchSize;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.TenantId;
 
 /**
@@ -81,6 +82,11 @@ public class Quote {
     @Enumerated(EnumType.STRING)
     @Column(name = "price_list")
     private PriceList priceList;
+
+    /** Se le quitó a mano el descuento por edad del paciente (ver InvoiceOrder.ageDiscountRemoved). */
+    @ColumnDefault("false")
+    @Column(name = "age_discount_removed", nullable = false)
+    private boolean ageDiscountRemoved;
 
     /** Porcentaje aplicado (0–100) según la configuración vigente al cotizar. */
     @Column(precision = 5, scale = 2)

@@ -22,4 +22,6 @@ public class InvoiceOrderDTO {
     /** Lo que se cobra por los exámenes de esta orden, antes del descuento por edad. */
     private BigDecimal chargedAmount;
     private BigDecimal ageDiscountAmount;
+    /** Se le quitó a mano el descuento por edad; {@code ageDiscountKind} dice cuál le tocaba. */
+    private boolean ageDiscountRemoved;
 }
