@@ -3,6 +3,7 @@ package marroquinsoftware.labflowapi.service;
 import marroquinsoftware.labflowapi.exceptions.APIException;
 import marroquinsoftware.labflowapi.exceptions.ResourceNotFoundException;
 import marroquinsoftware.labflowapi.model.BillingClient;
+import marroquinsoftware.labflowapi.model.PriceList;
 import marroquinsoftware.labflowapi.payload.BillingClientDTO;
 import marroquinsoftware.labflowapi.payload.BillingClientResponse;
 import marroquinsoftware.labflowapi.repositories.BillingClientRepository;
@@ -36,7 +37,7 @@ public class BillingClientServiceImp implements BillingClientService {
         Pageable pageable = PageRequest.of(pageNumber, pageSize, sort);
         Page<BillingClient> page = billingClientRepository.findAll(pageable);
         List<BillingClientDTO> dtos = page.getContent().stream()
-                .map(c -> modelMapper.map(c, BillingClientDTO.class))
+                .map(this::toDTO)
                 .toList();
         BillingClientResponse response = new BillingClientResponse();
         response.setContent(dtos);
@@ -50,7 +51,7 @@ public class BillingClientServiceImp implements BillingClientService {
 
     @Override
     public BillingClientDTO getBillingClient(Long id) {
-        return modelMapper.map(findOrFail(id), BillingClientDTO.class);
+        return toDTO(findOrFail(id));
     }
 
     @Override
@@ -59,7 +60,7 @@ public class BillingClientServiceImp implements BillingClientService {
         requireRtnIsFree(rtn, null);
         BillingClient client = new BillingClient();
         apply(client, dto, rtn);
-        return modelMapper.map(billingClientRepository.save(client), BillingClientDTO.class);
+        return toDTO(billingClientRepository.save(client));
     }
 
     @Override
@@ -70,7 +71,7 @@ public class BillingClientServiceImp implements BillingClientService {
         // Editar no reescribe las facturas ya emitidas: llevan congelados el
         // nombre y el RTN con los que salieron.
         apply(client, dto, rtn);
-        return modelMapper.map(billingClientRepository.save(client), BillingClientDTO.class);
+        return toDTO(billingClientRepository.save(client));
     }
 
     @Override
@@ -83,7 +84,7 @@ public class BillingClientServiceImp implements BillingClientService {
                     + "»: tiene facturas emitidas a su nombre.");
         }
         billingClientRepository.delete(client);
-        return modelMapper.map(client, BillingClientDTO.class);
+        return toDTO(client);
     }
 
     private BillingClient findOrFail(Long id) {
@@ -115,6 +116,13 @@ public class BillingClientServiceImp implements BillingClientService {
         client.setPhone(normalize(dto.getPhone()));
         client.setEmail(normalize(dto.getEmail()));
         client.setAddress(normalize(dto.getAddress()));
+        client.setPriceList(PriceList.toStore(dto.getPriceList(), client.getPriceList()));
+    }
+
+    private BillingClientDTO toDTO(BillingClient client) {
+        BillingClientDTO dto = modelMapper.map(client, BillingClientDTO.class);
+        dto.setPriceList(PriceList.orDefault(client.getPriceList()));
+        return dto;
     }
 
     /** Recorta espacios; los campos opcionales en blanco quedan nulos. */

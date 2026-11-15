@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotEmpty;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import marroquinsoftware.labflowapi.model.PriceList;
 
 import java.util.List;
 
@@ -39,4 +40,10 @@ public class QuoteRequest {
     @Min(value = 1, message = "La vigencia de la cotización debe ser de al menos 1 día")
     @Max(value = 365, message = "La vigencia de la cotización no puede pasar de 365 días")
     private Integer validityDays;
+
+    /**
+     * Lista de precios. Al crear, nula = la del paciente registrado ("Por
+     * defecto" si no está registrado); al editar, nula = se conserva la que tenía.
+     */
+    private PriceList priceList;
 }

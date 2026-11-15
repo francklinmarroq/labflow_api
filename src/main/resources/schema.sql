@@ -666,3 +666,25 @@ alter table if exists quotes add column if not exists updated_at timestamp(6) wi
 alter table if exists quotes add column if not exists updated_by_username varchar(255);
 update quotes set validity_days = 15, valid_until = (quoted_at at time zone 'America/Tegucigalpa')::date + 15 where valid_until is null and quoted_at is not null;
 alter table if exists laboratory add column if not exists quote_validity_days integer;
+
+-- Listas de precios (change listas-de-precios).
+--
+-- tests.price sigue siendo Precio 1 (no se renombra). price_2 y price_3 son
+-- opcionales. default_price_list dice cuál de los tres es el precio por defecto
+-- del examen (PRICE_1 | PRICE_2 | PRICE_3): todo examen existente queda en
+-- PRICE_1 por el default de la columna, así que nada cambia hasta editarlo.
+--
+-- price_list en billing_clients, customer, invoices y quotes: lista asignada o
+-- con que se cobró (DEFAULT | PRICE_1 | PRICE_2 | PRICE_3). Nula = "Por
+-- defecto", que es exactamente como se cobró todo lo anterior.
+alter table if exists tests add column if not exists price_2 numeric(38,2);
+alter table if exists tests add column if not exists price_3 numeric(38,2);
+alter table if exists tests add column if not exists default_price_list varchar(255) default 'PRICE_1';
+update tests set default_price_list = 'PRICE_1' where default_price_list is null;
+alter table if exists tests alter column default_price_list set not null;
+alter table if exists tests drop constraint if exists tests_default_price_list_check;
+alter table if exists tests add constraint tests_default_price_list_check check (default_price_list in ('PRICE_1', 'PRICE_2', 'PRICE_3'));
+alter table if exists billing_clients add column if not exists price_list varchar(255);
+alter table if exists customer add column if not exists price_list varchar(255);
+alter table if exists invoices add column if not exists price_list varchar(255);
+alter table if exists quotes add column if not exists price_list varchar(255);

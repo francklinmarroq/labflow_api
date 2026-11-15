@@ -1,13 +1,17 @@
 package marroquinsoftware.labflowapi;
 
 import marroquinsoftware.labflowapi.model.AccountingPeriodStatus;
+import marroquinsoftware.labflowapi.model.BillingClient;
 import marroquinsoftware.labflowapi.model.InvoiceStatus;
 import marroquinsoftware.labflowapi.model.JournalSourceType;
 import marroquinsoftware.labflowapi.model.OrderStatus;
+import marroquinsoftware.labflowapi.model.PriceList;
 import marroquinsoftware.labflowapi.model.PurchaseStatus;
 import marroquinsoftware.labflowapi.model.SaleCondition;
 import marroquinsoftware.labflowapi.repositories.AccountingPeriodRepository;
+import marroquinsoftware.labflowapi.repositories.BillingClientRepository;
 import marroquinsoftware.labflowapi.repositories.BillingSpecifications;
+import marroquinsoftware.labflowapi.repositories.CustomerRepository;
 import marroquinsoftware.labflowapi.repositories.ExpenseRepository;
 import marroquinsoftware.labflowapi.repositories.LabTestRepository;
 import marroquinsoftware.labflowapi.repositories.InvoiceOrderRepository;
@@ -23,6 +27,8 @@ import marroquinsoftware.labflowapi.repositories.SupplierRepository;
 import marroquinsoftware.labflowapi.repositories.ReferringPhysicianRepository;
 import marroquinsoftware.labflowapi.repositories.TestMethodRepository;
 import marroquinsoftware.labflowapi.repositories.TestRunRepository;
+import marroquinsoftware.labflowapi.repositories.QuoteRepository;
+import marroquinsoftware.labflowapi.repositories.TestRepository;
 import marroquinsoftware.labflowapi.tenant.TenantContext;
 import marroquinsoftware.labflowapi.tenant.TenantIdentifierResolver;
 import org.junit.jupiter.api.AfterAll;
@@ -90,6 +96,10 @@ class PostgresQueryCompatibilityTest {
     @Autowired SupplierRepository supplierRepository;
     @Autowired PurchaseRepository purchaseRepository;
     @Autowired SupplierPaymentRepository supplierPaymentRepository;
+    @Autowired TestRepository testRepository;
+    @Autowired BillingClientRepository billingClientRepository;
+    @Autowired CustomerRepository customerRepository;
+    @Autowired QuoteRepository quoteRepository;
 
     @BeforeAll
     static void requirePostgres() {
@@ -105,6 +115,32 @@ class PostgresQueryCompatibilityTest {
 
     @AfterAll
     static void clearTenant() { TenantContext.clear(); }
+
+    // Listas de precios: las columnas nuevas (texto con check) se leen y se
+    // guardan en Postgres, incluido el check de tests.default_price_list, que
+    // schema.sql deja más estricto que el de Hibernate (sin DEFAULT).
+    @Test
+    void readsAndWritesThePriceLists() {
+        assertDoesNotThrow(() -> {
+            var test = new marroquinsoftware.labflowapi.model.Test();
+            test.setName("Examen de listas " + System.nanoTime());
+            test.setPrice(new java.math.BigDecimal("200.00"));
+            test.setPrice2(new java.math.BigDecimal("150.00"));
+            test.setDefaultPriceList(PriceList.PRICE_2);
+            testRepository.saveAndFlush(test);
+            testRepository.findAll(PageRequest.of(0, 50));
+
+            var client = new BillingClient();
+            client.setName("Empresa de listas");
+            client.setRtn("RTN-" + System.nanoTime());
+            client.setPriceList(PriceList.PRICE_3);
+            billingClientRepository.saveAndFlush(client);
+            billingClientRepository.findAll(PageRequest.of(0, 50));
+
+            customerRepository.findAll(PageRequest.of(0, 50));
+            quoteRepository.findAll(PageRequest.of(0, 50));
+        });
+    }
 
     // Lo que hace la pantalla de Facturas al abrirse: todos los filtros vacíos.
     @Test

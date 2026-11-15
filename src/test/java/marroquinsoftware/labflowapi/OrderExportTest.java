@@ -122,6 +122,18 @@ class OrderExportTest {
         assertEquals(new BigDecimal("250.00"), exportOne(order).getTotal());
     }
 
+    // Spec price-lists: la orden suma el precio por defecto del examen, que no
+    // tiene por qué ser el Precio 1.
+    @Test
+    void catalogTotalUsesTheDefaultPriceOfEachExam() {
+        hemograma.setPrice2(new BigDecimal("150.00"));
+        hemograma.setDefaultPriceList(marroquinsoftware.labflowapi.model.PriceList.PRICE_2);
+        testRepository.save(hemograma);
+        LabOrder order = newOrder(hemograma, glucosa);
+
+        assertEquals(new BigDecimal("250.00"), exportOne(order).getTotal());
+    }
+
     @Test
     void invoicedOrderIsWhatItsInvoiceChargesMinusAgeDiscount() {
         LabOrder order = newOrder(hemograma, glucosa);

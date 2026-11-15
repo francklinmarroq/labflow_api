@@ -76,7 +76,7 @@ public class InvoiceServiceImp implements InvoiceService {
         LabOrder order = labOrderRepository.findById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("LabOrder", "orderId", orderId));
         DraftInput input = new DraftInput(List.of(orderId), List.of(), List.of(), null, List.of(),
-                null, null, null);
+                null, null, null, null);
         Draft draft = buildDraft(input, laboratory, false);
         Customer customer = order.getCustomer();
         Invoice existing = invoiceOrderRepository.findLiveInvoiceOfOrder(orderId).orElse(null);
@@ -95,14 +95,17 @@ public class InvoiceServiceImp implements InvoiceService {
                 draft.subtotal().subtract(group.ruleDiscount()),
                 draft.itemDTOs(),
                 existing != null ? existing.getId() : null,
-                existing != null ? existing.getInvoiceNumber() : null);
+                existing != null ? existing.getInvoiceNumber() : null,
+                draft.priceList(),
+                draft.priceList().getLabel());
     }
 
     @Override
     public InvoiceDraftPreviewDTO previewDraft(InvoiceDraftRequest request) {
         Laboratory laboratory = currentLaboratory();
         DraftInput input = new DraftInput(request.getOrderIds(), request.getTests(), request.getConcepts(),
-                request.getRecipient(), request.getItemPrices(), null, null, request.getTotal());
+                request.getRecipient(), request.getItemPrices(), null, null, request.getTotal(),
+                request.getPriceList());
         Draft draft = buildDraft(input, laboratory, true);
         return new InvoiceDraftPreviewDTO(
                 draft.itemDTOs(),
@@ -119,7 +122,9 @@ public class InvoiceServiceImp implements InvoiceService {
                 draft.discountPercent(),
                 draft.totals().ageDiscount(),
                 draft.totals().otherDiscount(),
-                draft.totals().total());
+                draft.totals().total(),
+                draft.priceList(),
+                draft.priceList().getLabel());
     }
 
     @Override
@@ -140,7 +145,7 @@ public class InvoiceServiceImp implements InvoiceService {
         }
         DraftInput input = new DraftInput(orderIds, request.getTests(), request.getConcepts(),
                 request.getRecipient(), request.getItemPrices(), request.getBillingClientId(),
-                request.getCustomerRtn(), request.getTotal());
+                request.getCustomerRtn(), request.getTotal(), request.getPriceList());
 
         // Todo lo que puede fallar (órdenes ya facturadas, precios, conceptos,
         // destinatario, totales) se resuelve aquí, ANTES de tocar el correlativo
@@ -232,6 +237,7 @@ public class InvoiceServiceImp implements InvoiceService {
         invoice.setIssuedAt(issuedAt);
         invoice.setIssuedByUsername(currentUsername());
         invoice.setSaleCondition(request.getSaleCondition());
+        invoice.setPriceList(draft.priceList());
         invoice.setStatus(total.compareTo(BigDecimal.ZERO) == 0 ? InvoiceStatus.PAGADA : InvoiceStatus.PENDIENTE);
         invoice = invoiceRepository.save(invoice);
 
@@ -272,8 +278,8 @@ public class InvoiceServiceImp implements InvoiceService {
         response.setContent(page.getContent().stream().map(order -> {
             List<LabTest> tests = order.getTests() == null ? List.of() : order.getTests();
             BigDecimal catalogTotal = tests.stream()
-                    .map(lt -> lt.getTest() != null && lt.getTest().getPrice() != null
-                            ? lt.getTest().getPrice() : BigDecimal.ZERO)
+                    .map(lt -> lt.getTest() != null && lt.getTest().defaultPrice() != null
+                            ? lt.getTest().defaultPrice() : BigDecimal.ZERO)
                     .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
             return new UninvoicedOrderDTO(order.getId(), order.getOrderNumber(), order.getRequestedAt(),
                     order.getCustomer().getId(), order.getCustomer().getName(), tests.size(), catalogTotal);
@@ -295,7 +301,7 @@ public class InvoiceServiceImp implements InvoiceService {
     private record DraftInput(List<Long> orderIds, List<InvoiceTestLineRequest> tests,
                               List<InvoiceConceptRequest> concepts, InvoiceRecipientDTO recipient,
                               List<InvoiceItemPriceDTO> itemPrices, Long legacyBillingClientId,
-                              String legacyCustomerRtn, BigDecimal requestedTotal) {
+                              String legacyCustomerRtn, BigDecimal requestedTotal, PriceList priceList) {
     }
 
     /** Una línea de la factura ya agrupada; precios unitarios. */
@@ -316,7 +322,7 @@ public class InvoiceServiceImp implements InvoiceService {
 
     private record Draft(List<DraftLine> lines, List<OrderGroup> orders, Recipient recipient,
                          Customer customer, String patientName, BigDecimal subtotal, Totals totals,
-                         AgeDiscountKind discountKind, BigDecimal discountPercent) {
+                         AgeDiscountKind discountKind, BigDecimal discountPercent, PriceList priceList) {
         List<InvoiceItemDTO> itemDTOs() {
             return lines.stream().map(l -> new InvoiceItemDTO(null, l.testId(), null, l.name(), l.listUnit(),
                     l.chargedUnit(), l.quantity(), l.type(), l.amount())).toList();
@@ -400,17 +406,23 @@ public class InvoiceServiceImp implements InvoiceService {
             }
         }
 
-        // 4. Líneas de examen, con el precio especial del examen o el de catálogo.
+        // 4. Líneas de examen, al precio de la lista de la factura o con el precio
+        //    especial del examen, que no puede superarlo.
+        java.util.Set<Long> orderPatientIds = new java.util.LinkedHashSet<>();
+        orders.forEach(o -> orderPatientIds.add(o.getCustomer().getId()));
+        PriceList priceList = resolvePriceList(input,
+                orderPatientIds.size() == 1 ? orders.get(0).getCustomer() : null);
         List<DraftLine> lines = new ArrayList<>();
         Map<Long, BigDecimal> chargedUnitByTest = new HashMap<>();
         for (Map.Entry<Long, BigDecimal> entry : unitsByTest.entrySet()) {
             Test test = testsById.get(entry.getKey());
-            BigDecimal listUnit = test.getPrice() != null
-                    ? test.getPrice().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2);
+            BigDecimal listPrice = test.priceIn(priceList);
+            BigDecimal listUnit = listPrice != null
+                    ? listPrice.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2);
             BigDecimal chargedUnit = specialPrices.getOrDefault(test.getId(), listUnit);
             if (chargedUnit.compareTo(listUnit) > 0) {
                 throw new APIException("El precio de «" + test.getName() + "» (L " + chargedUnit
-                        + ") no puede superar el de catálogo (L " + listUnit + ").");
+                        + ") no puede superar el de la lista " + priceList.getLabel() + " (L " + listUnit + ").");
             }
             chargedUnitByTest.put(test.getId(), chargedUnit);
             lines.add(new DraftLine(InvoiceItemType.EXAMEN, test.getId(), test.getName(),
@@ -508,7 +520,8 @@ public class InvoiceServiceImp implements InvoiceService {
         String patientName = singlePatient != null ? singlePatient.getName()
                 : (orders.isEmpty() && recipient.patient() != null ? recipient.patient().getName() : null);
 
-        return new Draft(lines, groups, recipient, customer, patientName, subtotal, totals, kind, percent);
+        return new Draft(lines, groups, recipient, customer, patientName, subtotal, totals, kind, percent,
+                priceList);
     }
 
     /** Una orden se puede facturar si no está cancelada, tiene exámenes y no tiene factura vigente. */
@@ -578,6 +591,33 @@ public class InvoiceServiceImp implements InvoiceService {
                 return new Recipient(name, typedRtn, null, null);
             }
         }
+    }
+
+    /**
+     * Lista de precios de la factura: la pedida, o la del destinatario (spec
+     * price-lists). No valida al destinatario: si falta o no existe, la regla de
+     * siempre ({@link #resolveRecipient}) lo rechaza después con su mensaje; aquí
+     * solo se cae a "Por defecto".
+     */
+    private PriceList resolvePriceList(DraftInput input, Customer singlePatient) {
+        if (input.priceList() != null) return input.priceList();
+        InvoiceRecipientDTO requested = input.recipient();
+        if (requested != null && requested.getType() != null) {
+            return switch (requested.getType()) {
+                case PATIENT -> requested.getCustomerId() == null ? PriceList.DEFAULT
+                        : customerRepository.findById(requested.getCustomerId())
+                                .map(c -> PriceList.orDefault(c.getPriceList())).orElse(PriceList.DEFAULT);
+                case BILLING_CLIENT -> requested.getBillingClientId() == null ? PriceList.DEFAULT
+                        : billingClientRepository.findById(requested.getBillingClientId())
+                                .map(c -> PriceList.orDefault(c.getPriceList())).orElse(PriceList.DEFAULT);
+                default -> PriceList.DEFAULT;
+            };
+        }
+        if (input.legacyBillingClientId() != null) {
+            return billingClientRepository.findById(input.legacyBillingClientId())
+                    .map(c -> PriceList.orDefault(c.getPriceList())).orElse(PriceList.DEFAULT);
+        }
+        return singlePatient != null ? PriceList.orDefault(singlePatient.getPriceList()) : PriceList.DEFAULT;
     }
 
     private Laboratory currentLaboratory() {
@@ -1085,7 +1125,9 @@ public class InvoiceServiceImp implements InvoiceService {
                 paymentDTOs,
                 orderTags(invoiceOrders),
                 orderDTOs,
-                invoice.isFiscal());
+                invoice.isFiscal(),
+                PriceList.orDefault(invoice.getPriceList()),
+                PriceList.orDefault(invoice.getPriceList()).getLabel());
     }
 
     /**

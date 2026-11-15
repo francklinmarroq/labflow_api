@@ -77,6 +77,11 @@ public class Quote {
     @Column(nullable = false)
     private AgeDiscountKind discountKind;
 
+    /** Lista de precios de la cotización. Null en las anteriores a las listas = "Por defecto". */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "price_list")
+    private PriceList priceList;
+
     /** Porcentaje aplicado (0–100) según la configuración vigente al cotizar. */
     @Column(precision = 5, scale = 2)
     private BigDecimal discountPercent;

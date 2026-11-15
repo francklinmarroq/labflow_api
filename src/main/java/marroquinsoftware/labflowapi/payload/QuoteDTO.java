@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import marroquinsoftware.labflowapi.model.AgeDiscountKind;
+import marroquinsoftware.labflowapi.model.PriceList;
 import marroquinsoftware.labflowapi.model.QuoteStatus;
 
 import java.math.BigDecimal;
@@ -30,6 +31,9 @@ public class QuoteDTO {
     /** Etiqueta lista para mostrar del descuento aplicado (ej. "Tercera edad"). */
     private String discountLabel;
     private BigDecimal discountPercent;
+    /** Lista de precios con que se cotizó; las anteriores a las listas vienen como DEFAULT. */
+    private PriceList priceList;
+    private String priceListLabel;
     private BigDecimal subtotal;
     private BigDecimal discountAmount;
     private BigDecimal total;

@@ -4,6 +4,7 @@ import marroquinsoftware.labflowapi.exceptions.APIException;
 import marroquinsoftware.labflowapi.exceptions.ResourceNotFoundException;
 import marroquinsoftware.labflowapi.model.Customer;
 import marroquinsoftware.labflowapi.model.Pathology;
+import marroquinsoftware.labflowapi.model.PriceList;
 import marroquinsoftware.labflowapi.payload.CustomerDTO;
 import marroquinsoftware.labflowapi.payload.CustomerResponse;
 import marroquinsoftware.labflowapi.repositories.CustomerRepository;
@@ -100,6 +101,7 @@ public class CustomerServiceImp implements CustomerService {
         customer.setPhone(dto.getPhone());
         customer.setEmail(dto.getEmail());
         customer.setPathologies(resolvePathologies(dto.getPathologyIds()));
+        customer.setPriceList(PriceList.toStore(dto.getPriceList(), customer.getPriceList()));
     }
 
     private List<Pathology> resolvePathologies(List<Long> pathologyIds) {
@@ -126,6 +128,7 @@ public class CustomerServiceImp implements CustomerService {
                 ? customer.getPathologies().stream().map(Pathology::getId).toList()
                 : Collections.emptyList();
         dto.setPathologyIds(pathologyIds);
+        dto.setPriceList(PriceList.orDefault(customer.getPriceList()));
         return dto;
     }
 }

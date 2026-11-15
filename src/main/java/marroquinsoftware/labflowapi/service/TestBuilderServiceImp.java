@@ -82,6 +82,10 @@ public class TestBuilderServiceImp implements TestBuilderService {
         dto.setId(test.getId());
         dto.setName(test.getName());
         dto.setPrice(test.getPrice());
+        dto.setPrice2(test.getPrice2());
+        dto.setPrice3(test.getPrice3());
+        dto.setDefaultPriceList(test.getDefaultPriceList());
+        dto.setDefaultPrice(test.defaultPrice());
         dto.setCost(test.getCost());
         dto.setArea(test.getArea());
 
@@ -332,6 +336,9 @@ public class TestBuilderServiceImp implements TestBuilderService {
         TestDTO test = new TestDTO();
         test.setName(dto.getName());
         test.setPrice(dto.getPrice());
+        test.setPrice2(dto.getPrice2());
+        test.setPrice3(dto.getPrice3());
+        test.setDefaultPriceList(dto.getDefaultPriceList());
         test.setCost(dto.getCost());
         test.setArea(dto.getArea());
         return test;

@@ -45,4 +45,9 @@ public class BillingClient {
     private String phone;
     private String email;
     private String address;
+
+    /** Lista de precios con que se le factura. Null = "Por defecto". */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "price_list")
+    private PriceList priceList;
 }

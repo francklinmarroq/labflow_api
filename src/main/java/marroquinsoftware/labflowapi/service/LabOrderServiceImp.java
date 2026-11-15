@@ -294,8 +294,8 @@ public class LabOrderServiceImp implements LabOrderService {
             // Sin factura vigente: precios de hoy del catálogo, igual que la lista de
             // órdenes pendientes de facturar.
             row.setTotal(tests.stream()
-                    .map(lt -> lt.getTest() != null && lt.getTest().getPrice() != null
-                            ? lt.getTest().getPrice() : BigDecimal.ZERO)
+                    .map(lt -> lt.getTest() != null && lt.getTest().defaultPrice() != null
+                            ? lt.getTest().defaultPrice() : BigDecimal.ZERO)
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
                     .setScale(2, RoundingMode.HALF_UP));
             row.setTotalSource(OrderExportRowDTO.TotalSource.CATALOG);

@@ -91,3 +91,20 @@ An exam profile that allows result attachments SHALL be able to carry one or mor
 
 - **WHEN** a caller requests a run belonging to a laboratory other than its own
 - **THEN** the request is rejected with the existing tenant error and no attachment is disclosed
+
+### Requirement: An exam stores up to three prices and its default one
+
+The exam editor aggregate SHALL carry `price` (Price 1), `price2`, `price3` and `defaultPriceList` (`PRICE_1`, `PRICE_2` or `PRICE_3`), and SHALL return what was saved. Reads SHALL also return `defaultPrice`, the resolved default price, which is read-only and ignored on save.
+
+No price may be negative, and when the default is Price 2 or Price 3 that price MUST have a value; otherwise the save is refused with a business-rule error naming the problem. Price 1 may stay empty, as an exam's price always could. A body without `defaultPriceList` keeps the exam's current default (Price 1 for a new exam). The pricing rules themselves are defined by the workspace-level `price-lists` capability.
+
+#### Scenario: Saving three prices
+
+- **WHEN** an exam is saved with Price 1 L 200, Price 2 L 150 and `defaultPriceList: PRICE_2`
+- **THEN** a later read returns the three prices, `PRICE_2`, and `defaultPrice` L 150
+
+#### Scenario: Default price without a value
+
+- **WHEN** an exam is saved with `defaultPriceList: PRICE_3` and no Price 3
+- **THEN** the save is refused with an error naming Price 3
+

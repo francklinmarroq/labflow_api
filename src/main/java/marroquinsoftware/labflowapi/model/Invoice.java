@@ -157,6 +157,15 @@ public class Invoice {
     private SaleCondition saleCondition;
 
     /**
+     * Lista de precios con que se cobraron sus exámenes. Null en las facturas
+     * anteriores a las listas, que se cobraron con el precio de siempre: se lee
+     * como "Por defecto".
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "price_list")
+    private PriceList priceList;
+
+    /**
      * Tramo de edad de la factura. Null cuando sus órdenes mezclan tramos o
      * porcentajes distintos: entonces la factura muestra solo el monto del
      * descuento por edad, y el detalle por orden está en {@link InvoiceOrder}.

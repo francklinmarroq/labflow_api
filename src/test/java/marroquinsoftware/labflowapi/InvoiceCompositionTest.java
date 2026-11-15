@@ -80,6 +80,7 @@ class InvoiceCompositionTest {
     @Autowired LabOrderRepository labOrderRepository;
     @Autowired OrderTagRepository orderTagRepository;
     @Autowired JournalEntryRepository journalEntryRepository;
+    @Autowired InvoiceRepository invoiceRepository;
 
     private Customer young;
     private Customer elder;      // tercera edad: 10 %
@@ -397,6 +398,129 @@ class InvoiceCompositionTest {
         assertAmount(preview.getDiscountAmount().toPlainString(), invoice.getDiscountAmount());
         assertAmount(preview.getTotal().toPlainString(), invoice.getTotal());
         assertAmount("3", line(invoice, "Glucosa").getQuantity());
+    }
+
+    // --- Listas de precios (spec price-lists) ---------------------------------------
+
+    /** Hemograma con Precio 2 L 400; Glucosa sin Precio 2. */
+    private void withSecondPrices() {
+        hemograma.setPrice2(new BigDecimal("400.00"));
+        testRepository.save(hemograma);
+    }
+
+    private InvoiceDTO issueWithList(InvoiceRecipientDTO recipient, PriceList priceList,
+                                     List<InvoiceItemPriceDTO> prices, LabOrder... orders) {
+        InvoiceRequest request = new InvoiceRequest();
+        request.setOrderIds(java.util.Arrays.stream(orders).map(LabOrder::getId).toList());
+        request.setRecipient(recipient);
+        request.setItemPrices(prices);
+        request.setPriceList(priceList);
+        request.setSaleCondition(SaleCondition.CREDITO);
+        return invoiceService.createInvoice(request);
+    }
+
+    @Test
+    void anInvoiceToACompanyUsesItsList() {
+        withSecondPrices();
+        company.setPriceList(PriceList.PRICE_2);
+        billingClientRepository.save(company);
+        LabOrder a = order(young, hemograma, glucosa);
+
+        InvoiceDraftPreviewDTO preview = invoiceService.previewDraft(new InvoiceDraftRequest(List.of(a.getId()),
+                null, null, toCompany(company), null, null));
+        assertEquals(PriceList.PRICE_2, preview.getPriceList(), "la vista previa propone la lista de la empresa");
+
+        InvoiceDTO invoice = issueOrders(toCompany(company), a);
+        assertEquals(PriceList.PRICE_2, invoice.getPriceList());
+        assertAmount("400.00", line(invoice, "Hemograma").getListPrice());
+        assertAmount("400.00", line(invoice, "Hemograma").getPrice());
+        // Sin Precio 2: se cobra su precio por defecto.
+        assertAmount("150.00", line(invoice, "Glucosa").getPrice());
+        assertAmount("550.00", invoice.getSubtotal());
+        assertAmount("550.00", invoice.getTotal());
+    }
+
+    @Test
+    void theListCanBeChangedOnTheInvoice() {
+        withSecondPrices();
+        company.setPriceList(PriceList.PRICE_2);
+        billingClientRepository.save(company);
+        LabOrder a = order(young, hemograma);
+
+        InvoiceDTO invoice = issueWithList(toCompany(company), PriceList.DEFAULT, null, a);
+
+        assertEquals(PriceList.DEFAULT, invoice.getPriceList());
+        assertAmount("500.00", line(invoice, "Hemograma").getPrice());
+    }
+
+    @Test
+    void anInvoiceToAPatientUsesTheirListAndAFinalConsumerTheDefault() {
+        withSecondPrices();
+        young.setPriceList(PriceList.PRICE_2);
+        customerRepository.save(young);
+
+        InvoiceDTO toPatient = issueOrders(null, order(young, hemograma));
+        assertEquals(PriceList.PRICE_2, toPatient.getPriceList(), "una orden de un solo paciente toma su lista");
+        assertAmount("400.00", toPatient.getTotal());
+
+        InvoiceDTO toConsumer = issue(null, List.of(new InvoiceTestLineRequest(hemograma.getId(), 1)), null,
+                toFinalConsumer("Juan Pérez"), null);
+        assertEquals(PriceList.DEFAULT, toConsumer.getPriceList());
+        assertAmount("500.00", toConsumer.getTotal());
+    }
+
+    @Test
+    void specialPriceAboveTheListPriceIsRejectedWithoutSpendingACaiNumber() {
+        withSecondPrices();
+        LabOrder a = order(young, hemograma);
+
+        APIException ex = assertThrows(APIException.class, () -> issueWithList(null, PriceList.PRICE_2,
+                List.of(new InvoiceItemPriceDTO(null, hemograma.getId(), new BigDecimal("450.00"))), a));
+        assertTrue(ex.getMessage().contains("Hemograma") && ex.getMessage().contains("Precio 2"), ex.getMessage());
+        assertEquals("000-001-01-00000001", nextInvoiceNumberProbe());
+    }
+
+    @Test
+    void anIssuedInvoiceKeepsItsPricesWhenTheListChanges() {
+        withSecondPrices();
+        LabOrder a = order(young, hemograma);
+        InvoiceDTO issued = issueWithList(null, PriceList.PRICE_2, null, a);
+
+        hemograma.setPrice2(new BigDecimal("300.00"));
+        testRepository.save(hemograma);
+
+        InvoiceDTO read = invoiceService.getInvoice(issued.getId());
+        assertEquals(PriceList.PRICE_2, read.getPriceList());
+        assertAmount("400.00", line(read, "Hemograma").getPrice());
+        assertAmount("400.00", read.getTotal());
+    }
+
+    @Test
+    void anInvoiceFromBeforeTheListsReadsAsDefault() {
+        InvoiceDTO issued = issueOrders(null, order(young, hemograma));
+        Invoice invoice = invoiceRepository.findById(issued.getId()).orElseThrow();
+        invoice.setPriceList(null);
+        invoiceRepository.save(invoice);
+
+        InvoiceDTO read = invoiceService.getInvoice(issued.getId());
+        assertEquals(PriceList.DEFAULT, read.getPriceList());
+        assertAmount("500.00", read.getTotal());
+    }
+
+    @Test
+    void draftPreviewWithAListMatchesTheIssuedInvoice() {
+        withSecondPrices();
+        LabOrder a = order(elder, hemograma, glucosa);
+        InvoiceDraftRequest draft = new InvoiceDraftRequest(List.of(a.getId()), null, null, toPatient(elder),
+                null, null, PriceList.PRICE_2);
+
+        InvoiceDraftPreviewDTO preview = invoiceService.previewDraft(draft);
+        InvoiceDTO invoice = issueWithList(toPatient(elder), PriceList.PRICE_2, null, a);
+
+        assertAmount(preview.getSubtotal().toPlainString(), invoice.getSubtotal());
+        assertAmount(preview.getDiscountAmount().toPlainString(), invoice.getDiscountAmount());
+        assertAmount(preview.getTotal().toPlainString(), invoice.getTotal());
+        assertAmount("550.00", invoice.getSubtotal());
     }
 
     // --- La factura compartida desde cada orden -------------------------------------

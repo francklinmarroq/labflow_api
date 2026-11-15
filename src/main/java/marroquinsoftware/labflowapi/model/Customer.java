@@ -41,6 +41,11 @@ public class Customer {
     private String phone;
     private String email;
 
+    /** Lista de precios con que se le factura y cotiza. Null = "Por defecto". */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "price_list")
+    private PriceList priceList;
+
     @ManyToMany
     @JoinTable(
             name = "customer_pathologies",

@@ -190,6 +190,8 @@ public class QuoteServiceImp implements QuoteService {
         }
         request.setTestIds(keptTestIds);
         request.setNotes(expired.getNotes());
+        // Recotizar conserva la lista de la cotización vencida, a sus precios de hoy.
+        request.setPriceList(PriceList.orDefault(expired.getPriceList()));
 
         Quote replacement = newQuote(request, laboratory);
         replacement.setRequotedFromId(expired.getId());
@@ -268,7 +270,27 @@ public class QuoteServiceImp implements QuoteService {
 
         applyPatient(quote, request);
 
-        List<QuoteItem> items = buildItems(quote, request.getTestIds(), quoted);
+        // La lista de precios: la pedida; si no viene, al editar la que ya tenía y
+        // al crear la del paciente registrado. Cambiar de paciente no la cambia por
+        // sí solo. Si al editar el usuario eligió otra lista, todos los exámenes se
+        // vuelven a cotizar a esa lista (spec quote-lifecycle).
+        PriceList current = PriceList.orDefault(quote.getPriceList());
+        PriceList priceList;
+        if (request.getPriceList() != null) {
+            priceList = request.getPriceList();
+        } else if (policy == PricingPolicy.KEEP_QUOTED) {
+            priceList = current;
+        } else {
+            priceList = quote.getCustomer() != null
+                    ? PriceList.orDefault(quote.getCustomer().getPriceList())
+                    : PriceList.DEFAULT;
+        }
+        if (policy == PricingPolicy.KEEP_QUOTED && priceList != current) {
+            quoted.clear();
+        }
+        quote.setPriceList(priceList);
+
+        List<QuoteItem> items = buildItems(quote, request.getTestIds(), quoted, priceList);
         // Se vacía y se rellena la misma colección: Hibernate la vigila por
         // orphanRemoval y reemplazarla por otra lista rompe el borrado de huérfanos.
         quote.getItems().clear();
@@ -331,9 +353,10 @@ public class QuoteServiceImp implements QuoteService {
     /**
      * Arma los exámenes en el orden recibido. Los que están en {@code quoted} copian
      * nombre y precio cotizados (aunque ya no estén en el catálogo); los demás se
-     * toman del catálogo.
+     * toman del catálogo, a su precio en la lista de la cotización.
      */
-    private List<QuoteItem> buildItems(Quote quote, List<Long> testIds, Map<Long, QuoteItem> quoted) {
+    private List<QuoteItem> buildItems(Quote quote, List<Long> testIds, Map<Long, QuoteItem> quoted,
+                                       PriceList priceList) {
         if (testIds == null || testIds.isEmpty()) {
             throw new APIException("Debe seleccionar al menos un examen para cotizar");
         }
@@ -355,7 +378,8 @@ public class QuoteServiceImp implements QuoteService {
                     throw new APIException("Uno de los exámenes seleccionados ya no está en el catálogo. Recargue la página e intente de nuevo.");
                 }
                 item.setTestName(test.getName());
-                item.setPrice(test.getPrice() != null ? test.getPrice().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO);
+                BigDecimal price = test.priceIn(priceList);
+                item.setPrice(price != null ? price.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO);
             }
             items.add(item);
         }
@@ -457,6 +481,9 @@ public class QuoteServiceImp implements QuoteService {
         dto.setDiscountKind(kind);
         dto.setDiscountLabel(kind.getLabel());
         dto.setDiscountPercent(quote.getDiscountPercent());
+        PriceList priceList = PriceList.orDefault(quote.getPriceList());
+        dto.setPriceList(priceList);
+        dto.setPriceListLabel(priceList.getLabel());
         dto.setSubtotal(quote.getSubtotal());
         dto.setDiscountAmount(quote.getDiscountAmount());
         dto.setTotal(quote.getTotal());

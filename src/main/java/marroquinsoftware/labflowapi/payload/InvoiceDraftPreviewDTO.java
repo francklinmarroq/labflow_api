@@ -3,6 +3,7 @@ package marroquinsoftware.labflowapi.payload;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import marroquinsoftware.labflowapi.model.PriceList;
 import marroquinsoftware.labflowapi.model.AgeDiscountKind;
 
 import java.math.BigDecimal;
@@ -32,4 +33,8 @@ public class InvoiceDraftPreviewDTO {
     private BigDecimal discountAmount;
     private BigDecimal otherDiscountAmount;
     private BigDecimal total;
+
+    /** Lista de precios con que se calcularon (o cobraron) los exámenes. */
+    private PriceList priceList;
+    private String priceListLabel;
 }

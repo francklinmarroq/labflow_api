@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import marroquinsoftware.labflowapi.model.PriceList;
 import marroquinsoftware.labflowapi.model.SaleCondition;
 
 import java.math.BigDecimal;
@@ -98,6 +99,13 @@ public class InvoiceRequest {
      */
     @Valid
     private PaymentRequest initialPayment;
+
+    /**
+     * Lista de precios con que se cobran los exámenes. Nula = la del destinatario:
+     * la del cliente de facturación o del paciente, y "Por defecto" para
+     * consumidor final.
+     */
+    private PriceList priceList;
 
     /** Forma vieja, de una sola orden; la usan los clientes y tests anteriores. */
     public InvoiceRequest(Long orderId, SaleCondition saleCondition, Long billingClientId, String customerRtn,

@@ -91,3 +91,20 @@ Editing a billing client SHALL remain possible at any time, and SHALL NOT alter 
 
 - **WHEN** a billing client's name or RTN is corrected
 - **THEN** invoices already issued to it still print the name and RTN they were issued with
+
+### Requirement: A billing client carries a price list
+
+A billing client SHALL carry an assigned price list: `DEFAULT`, `PRICE_1`, `PRICE_2` or `PRICE_3`. A client created without one, and every client that existed before price lists, SHALL read as `DEFAULT`. Saving a client without the field SHALL keep the list it already had, so that a caller that does not know the field cannot clear it.
+
+Assigning the list follows the catalogue permissions above. The list is what an invoice made out to the client proposes; how it prices the exams is defined by the workspace-level `price-lists` capability (`openspec/specs/price-lists` at the workspace root).
+
+#### Scenario: Assigning a price list
+
+- **WHEN** a caller with `CATALOG_EDIT` updates a billing client with `priceList: PRICE_2`
+- **THEN** reading the client returns `priceList: PRICE_2`
+
+#### Scenario: An update without the field keeps the list
+
+- **WHEN** a client with `PRICE_2` is updated with a body that does not carry `priceList`
+- **THEN** the client keeps `PRICE_2`
+

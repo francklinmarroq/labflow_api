@@ -3,6 +3,7 @@ package marroquinsoftware.labflowapi.payload;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import marroquinsoftware.labflowapi.model.PriceList;
 import marroquinsoftware.labflowapi.model.AgeDiscountKind;
 
 import java.math.BigDecimal;
@@ -34,4 +35,8 @@ public class InvoicePreviewDTO {
     /** Factura viva ya emitida para esta orden, si existe. */
     private Long existingInvoiceId;
     private String existingInvoiceNumber;
+
+    /** Lista de precios con que se calcularon (o cobraron) los exámenes. */
+    private PriceList priceList;
+    private String priceListLabel;
 }

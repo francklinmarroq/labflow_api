@@ -3,6 +3,7 @@ package marroquinsoftware.labflowapi.payload;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import marroquinsoftware.labflowapi.model.PriceList;
 import marroquinsoftware.labflowapi.model.AgeDiscountKind;
 import marroquinsoftware.labflowapi.model.InvoiceStatus;
 import marroquinsoftware.labflowapi.model.SaleCondition;
@@ -108,4 +109,8 @@ public class InvoiceDTO {
      * entra a la contabilidad). Congelado al emitir; solo lectura.
      */
     private boolean fiscal;
+
+    /** Lista de precios con que se calcularon (o cobraron) los exámenes. */
+    private PriceList priceList;
+    private String priceListLabel;
 }
