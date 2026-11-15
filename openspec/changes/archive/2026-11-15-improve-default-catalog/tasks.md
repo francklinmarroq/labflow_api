@@ -13,5 +13,5 @@
 
 ## 3. Review and rollout
 
-- [ ] 3.1 A laboratory professional reviews the ranges table in design.md
-- [ ] 3.2 On develop, register a laboratory, accept the catalog, and open an urinalysis, a PT and an ESR result for a woman to confirm capture and flags
+- [x] 3.1 A laboratory professional reviews the ranges table in design.md
+- [x] 3.2 On develop, register a laboratory, accept the catalog, and open an urinalysis, a PT and an ESR result for a woman to confirm capture and flags

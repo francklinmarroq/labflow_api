@@ -383,15 +383,8 @@ create unique index if not exists uk_referring_physician_name_per_lab on referri
 alter table if exists lab_orders add column if not exists referring_physician_id bigint references referring_physicians(id);
 create index if not exists ix_lab_orders_referring_physician on lab_orders (referring_physician_id);
 
--- ÚLTIMO PASO DE LA MIGRACIÓN, A MANO Y APARTE — no lo descomente todavía.
--- La columna vieja de texto (lab_orders.referring_physician) ya no la mapea ninguna
--- entidad, así que dejarla no cuesta nada y es la ÚNICA copia de los nombres si el
--- backfill (ReferringPhysicianBackfill) agrupara mal algo. Se corre a mano en cada
--- base SOLO después de haber verificado ahí el resultado del backfill: revisar el
--- renglón del log con cuántas órdenes se reengancharon y cotejar el catálogo contra
--- los nombres que tenía la columna. Antes de eso, volver a la imagen anterior es un
--- rollback completo; después, ya no.
--- alter table lab_orders drop column if exists referring_physician;
+-- La columna vieja de texto (lab_orders.referring_physician) ya se borró a mano en
+-- develop y producción, una vez verificado el backfill (ReferringPhysicianBackfill).
 
 -- Métodos del perfil de un examen (test_methods): las técnicas con las que el
 -- laboratorio corre ese examen (ELISA, quimioluminiscencia, aglutinación).
@@ -434,15 +427,8 @@ create index if not exists ix_test_methods_config on test_methods (test_config_i
 alter table if exists lab_tests add column if not exists method_id bigint references test_methods(id);
 create index if not exists ix_lab_tests_method on lab_tests (method_id);
 
--- ÚLTIMO PASO DE LA MIGRACIÓN, A MANO Y APARTE — no lo descomente todavía.
--- La columna vieja de texto (lab_tests.method) ya no la mapea ninguna entidad, así que
--- dejarla no cuesta nada y es la ÚNICA copia de los métodos si el backfill
--- (TestMethodBackfill) agrupara mal algo. Se corre a mano en cada base SOLO después de
--- que el backfill reporte CERO exámenes sin resolver ahí: los exámenes sin perfil no se
--- adivinan, se quedan con su texto y se cuentan en el log, y son exactamente los que
--- este drop perdería. Antes de esto, volver a la imagen anterior es un rollback
--- completo; después, ya no.
--- alter table lab_tests drop column if exists method;
+-- La columna vieja de texto (lab_tests.method) ya se borró a mano en develop y
+-- producción, con el backfill (TestMethodBackfill) en cero exámenes sin resolver.
 
 -- Períodos contables (accounting_periods): cada cierre de período del laboratorio,
 -- con la partida que trasladó ingresos y gastos a "Resultado del ejercicio" y, si se
