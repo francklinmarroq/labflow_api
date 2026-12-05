@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [1.17.0](https://github.com/francklinmarroq/labflow_api/compare/v1.15.2...v1.17.0) (2026-12-05)
+
+### Funcionalidades
+
+* catálogo de descuentos en facturas y cotizaciones ([1e7bbd8](https://github.com/francklinmarroq/labflow_api/commit/1e7bbd89b6ee726a881a84b65a6b8d5c3e8ed1d6))
+* libro de ventas con descuentos por tipo ([2e63f24](https://github.com/francklinmarroq/labflow_api/commit/2e63f2493aac220bf6e7fc04a6c53b39277ae811))
+* listas de precios por examen, cliente, factura y cotización ([2c39d8c](https://github.com/francklinmarroq/labflow_api/commit/2c39d8cf0cd51de3f23cab1da0c45bb9617c0663))
 ## [1.15.2](https://github.com/francklinmarroq/labflow_api/compare/v1.15.1...v1.15.2) (2026-11-04)
 
 ### Correcciones
