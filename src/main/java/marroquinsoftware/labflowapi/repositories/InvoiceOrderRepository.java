@@ -63,17 +63,33 @@ public interface InvoiceOrderRepository extends JpaRepository<InvoiceOrder, Long
     long countByInvoiceId(Long invoiceId);
 
     /**
-     * Filas [invoiceId, orderId, orderNumber, agePercent] de las órdenes de las
-     * facturas emitidas en el rango (anuladas incluidas), para el registro de
-     * ventas: los números de orden de cada fila y el porcentaje de edad con que
-     * se reparte el descuento.
+     * Filas [invoiceId, orderId, orderNumber, agePercent, ageDiscountKind,
+     * ageDiscountAmount, ageDiscountRemoved] de las órdenes de las facturas
+     * emitidas en el rango (anuladas incluidas), para el registro de ventas: los
+     * números de orden de cada fila, el porcentaje de edad con que se reparte el
+     * descuento y el tramo con lo que daba la regla, para separarlo por tramo.
      */
     @Query("""
-            select io.invoice.id, io.order.id, io.order.orderNumber, io.agePercent
+            select io.invoice.id, io.order.id, io.order.orderNumber, io.agePercent,
+                   io.ageDiscountKind, io.ageDiscountAmount, io.ageDiscountRemoved
             from InvoiceOrder io
             where io.invoice.issuedAt >= :from and io.invoice.issuedAt < :to
               and io.invoice.fiscal = true
             order by io.invoice.id asc, io.order.orderNumber asc
             """)
     List<Object[]> registerOrderRows(@Param("from") Instant from, @Param("to") Instant to);
+
+    /**
+     * Filas [invoiceId, ageDiscountKind, ageDiscountAmount, ageDiscountRemoved]
+     * de las órdenes de todos los documentos emitidos en el rango, fiscales y sin
+     * CAI, anuladas incluidas: con ellas el libro de ventas separa el descuento por
+     * edad de cada factura entre tercera y cuarta edad.
+     */
+    @Query("""
+            select io.invoice.id, io.ageDiscountKind, io.ageDiscountAmount, io.ageDiscountRemoved
+            from InvoiceOrder io
+            where io.invoice.issuedAt >= :from and io.invoice.issuedAt < :to
+            order by io.invoice.id asc, io.id asc
+            """)
+    List<Object[]> bookOrderRows(@Param("from") Instant from, @Param("to") Instant to);
 }

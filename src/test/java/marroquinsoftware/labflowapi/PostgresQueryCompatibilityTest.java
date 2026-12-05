@@ -363,6 +363,18 @@ class PostgresQueryCompatibilityTest {
         });
     }
 
+    // Libro de ventas: cabeceras con RTN, CAI, condición y tramo, sin filtro fiscal,
+    // y el tramo de cada orden con lo que daba la regla.
+    @Test
+    void readsTheSalesBook() {
+        Instant from = Instant.now().minusSeconds(86400);
+        Instant to = Instant.now();
+        assertDoesNotThrow(() -> {
+            invoiceRepository.bookInvoiceRows(from, to);
+            invoiceOrderRepository.bookOrderRows(from, to);
+        });
+    }
+
     @Test
     void listsReceivables() {
         assertDoesNotThrow(() -> {

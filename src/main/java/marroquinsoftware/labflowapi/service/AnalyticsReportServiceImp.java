@@ -3,11 +3,14 @@ package marroquinsoftware.labflowapi.service;
 import marroquinsoftware.labflowapi.config.AppConstants;
 
 import marroquinsoftware.labflowapi.exceptions.APIException;
+import marroquinsoftware.labflowapi.model.AgeDiscountKind;
 import marroquinsoftware.labflowapi.model.InvoiceItemType;
 import marroquinsoftware.labflowapi.model.InvoiceStatus;
 import marroquinsoftware.labflowapi.model.PaymentMethod;
+import marroquinsoftware.labflowapi.model.SaleCondition;
 import marroquinsoftware.labflowapi.model.TestArea;
 import marroquinsoftware.labflowapi.payload.CollectionsReportDTO;
+import marroquinsoftware.labflowapi.payload.SalesBookDTO;
 import marroquinsoftware.labflowapi.payload.SalesRegisterDTO;
 import marroquinsoftware.labflowapi.payload.SalesReportDTO;
 import marroquinsoftware.labflowapi.payload.TestsVolumeDTO;
@@ -285,7 +288,7 @@ public class AnalyticsReportServiceImp implements AnalyticsReportService {
         }
 
         List<SalesRegisterDTO.Row> rows = new ArrayList<>();
-        BigDecimal[] totals = new BigDecimal[8];
+        BigDecimal[] totals = new BigDecimal[11];
         Arrays.fill(totals, BigDecimal.ZERO);
 
         for (Object[] inv : invoiceRepository.registerInvoiceRows(fromInstant, toInstant)) {
@@ -302,21 +305,26 @@ public class AnalyticsReportServiceImp implements AnalyticsReportService {
             for (Object[] o : orderRows) {
                 orderNumbers.add((Long) o[2]);
                 orderUnits.add(new SalesRegisterAllocator.OrderUnits(
-                        (BigDecimal) o[3], unitsByOrder.getOrDefault((Long) o[1], Map.of())));
+                        (BigDecimal) o[3], unitsByOrder.getOrDefault((Long) o[1], Map.of()),
+                        (AgeDiscountKind) o[4], (BigDecimal) o[5], Boolean.TRUE.equals(o[6])));
             }
 
             List<Object[]> itemRows = itemsByInvoice.getOrDefault(invoiceId, List.of());
             List<SalesRegisterAllocator.Line> lines = new ArrayList<>();
             for (Object[] it : itemRows) {
+                // Las líneas anteriores al precio de lista no lo guardan: su lista es
+                // lo cobrado (igual que InvoiceItem.listPriceOrPrice()).
+                BigDecimal price = (BigDecimal) it[5];
+                BigDecimal listPrice = it[4] != null ? (BigDecimal) it[4] : price;
                 lines.add(new SalesRegisterAllocator.Line(
                         (Long) it[1],
                         it[2] != null ? (InvoiceItemType) it[2] : InvoiceItemType.EXAMEN,
-                        (BigDecimal) it[4], (BigDecimal) it[5],
+                        listPrice, price,
                         it[6] != null ? (BigDecimal) it[6] : BigDecimal.ONE));
             }
             List<SalesRegisterAllocator.Allocation> allocations = annulled ? null
                     : SalesRegisterAllocator.allocate(lines, orderUnits,
-                            (BigDecimal) inv[5], (BigDecimal) inv[6], (BigDecimal) inv[7]);
+                            (BigDecimal) inv[5], (BigDecimal) inv[6], (BigDecimal) inv[7], (AgeDiscountKind) inv[8]);
 
             for (int i = 0; i < itemRows.size(); i++) {
                 Object[] it = itemRows.get(i);
@@ -325,15 +333,16 @@ public class AnalyticsReportServiceImp implements AnalyticsReportService {
                 if (annulled) {
                     // Anulada: se lista para que el correlativo quede completo,
                     // pero no vendió nada.
+                    BigDecimal zero = BigDecimal.ZERO;
                     row = registerRow(invoiceId, issuedAt, number, status, orderNumbers, customerName,
-                            (String) it[3], line.itemType(), BigDecimal.ZERO, BigDecimal.ZERO,
-                            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+                            (String) it[3], line.itemType(), zero, zero, zero, zero, zero, zero, zero, zero);
                 } else {
                     SalesRegisterAllocator.Allocation a = allocations.get(i);
                     row = registerRow(invoiceId, issuedAt, number, status, orderNumbers, customerName,
                             (String) it[3], line.itemType(), line.quantity(), nz(line.listPrice()),
-                            a.subtotal(), a.discount(), a.total());
-                    BigDecimal[] values = {row.getSubtotal(), row.getDiscount(), row.getExempt(), row.getTaxed15(),
+                            a.subtotal(), a.discount(), a.ageThird(), a.ageFourth(), a.other(), a.total());
+                    BigDecimal[] values = {row.getSubtotal(), row.getDiscount(), row.getAgeDiscountThird(),
+                            row.getAgeDiscountFourth(), row.getOtherDiscount(), row.getExempt(), row.getTaxed15(),
                             row.getTaxed18(), row.getTax15(), row.getTax18(), row.getTotal()};
                     for (int k = 0; k < totals.length; k++) totals[k] = totals[k].add(values[k]);
                 }
@@ -342,22 +351,136 @@ public class AnalyticsReportServiceImp implements AnalyticsReportService {
         }
 
         return new SalesRegisterDTO(from, to, rows, new SalesRegisterDTO.Totals(
-                totals[0], totals[1], totals[2], totals[3], totals[4], totals[5], totals[6], totals[7]));
+                totals[0], totals[1], totals[2], totals[3], totals[4], totals[5], totals[6], totals[7],
+                totals[8], totals[9], totals[10]));
     }
 
-    /**
-     * Una fila del registro con su desglose fiscal. La factura no guarda tasas de
-     * ISV (los servicios del laboratorio están exentos), así que, igual que la
-     * impresión, todo el total es exento y los gravados e impuestos van en cero.
-     * El día que la factura registre tasas, el desglose cambia solo aquí.
-     */
+    /** Una fila del registro con su desglose fiscal (ver {@link Fiscal#of}). */
     private SalesRegisterDTO.Row registerRow(Long invoiceId, Instant issuedAt, String number, InvoiceStatus status,
                                              List<Long> orderNumbers, String customerName, String description,
                                              InvoiceItemType itemType, BigDecimal quantity, BigDecimal unitPrice,
-                                             BigDecimal subtotal, BigDecimal discount, BigDecimal total) {
+                                             BigDecimal subtotal, BigDecimal discount, BigDecimal ageThird,
+                                             BigDecimal ageFourth, BigDecimal other, BigDecimal total) {
+        Fiscal fiscal = Fiscal.of(total);
         return new SalesRegisterDTO.Row(invoiceId, issuedAt, issuedAt.atZone(LAB_ZONE).toLocalDate(), number,
                 status, orderNumbers, customerName, description, itemType, quantity, unitPrice, subtotal,
-                discount, total, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, total);
+                discount, ageThird, ageFourth, other, fiscal.exempt(), fiscal.taxed15(), fiscal.taxed18(),
+                fiscal.isv15(), fiscal.isv18(), total);
+    }
+
+    /**
+     * Desglose fiscal de un monto tal como lo declara la factura. La factura no
+     * guarda tasas de ISV (los servicios del laboratorio están exentos), así que,
+     * igual que la impresión, todo el total es exento y lo exonerado, los gravados
+     * y los impuestos van en cero. El día que la factura registre tasas, el
+     * desglose del registro y del libro de ventas cambia solo aquí.
+     */
+    private record Fiscal(BigDecimal exonerated, BigDecimal exempt, BigDecimal taxed15, BigDecimal taxed18,
+                          BigDecimal isv15, BigDecimal isv18) {
+        static Fiscal of(BigDecimal total) {
+            BigDecimal zero = BigDecimal.ZERO.setScale(2);
+            return new Fiscal(zero, total, zero, zero, zero, zero);
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SalesBookDTO getSalesBook(LocalDate from, LocalDate to) {
+        requireRange(from, to);
+        Instant fromInstant = startInstant(from);
+        Instant toInstant = endInstant(to);
+
+        Map<Long, List<SalesRegisterAllocator.AgeOrder>> ordersByInvoice = new HashMap<>();
+        for (Object[] r : invoiceOrderRepository.bookOrderRows(fromInstant, toInstant)) {
+            ordersByInvoice.computeIfAbsent((Long) r[0], k -> new ArrayList<>()).add(
+                    new SalesRegisterAllocator.AgeOrder((AgeDiscountKind) r[1], (BigDecimal) r[2],
+                            Boolean.TRUE.equals(r[3])));
+        }
+
+        BookSection fiscal = new BookSection();
+        BookSection nonFiscal = new BookSection();
+        for (Object[] inv : invoiceRepository.bookInvoiceRows(fromInstant, toInstant)) {
+            Long invoiceId = (Long) inv[0];
+            // Las facturas anteriores al campo fiscal son fiscales.
+            boolean isFiscal = !Boolean.FALSE.equals(inv[7]);
+            (isFiscal ? fiscal : nonFiscal).add(bookRow(inv, isFiscal,
+                    ordersByInvoice.getOrDefault(invoiceId, List.of())));
+        }
+        return new SalesBookDTO(from, to, fiscal.toSection(), nonFiscal.toSection());
+    }
+
+    /**
+     * Una fila del libro. El bruto es el subtotal a precio de lista (si falta, en
+     * facturas muy viejas, el total: sin descuento); el descuento por edad
+     * realmente rebajado se separa por tramo con el mismo reparto que el registro
+     * por línea, y "otros" es lo que queda del descuento total, así la fila cuadra
+     * al centavo aunque los componentes guardados de una factura vieja no lo hagan.
+     */
+    private SalesBookDTO.Row bookRow(Object[] inv, boolean isFiscal, List<SalesRegisterAllocator.AgeOrder> orders) {
+        Instant issuedAt = (Instant) inv[1];
+        InvoiceStatus status = (InvoiceStatus) inv[3];
+        String customerName = inv[4] != null ? (String) inv[4] : "—";
+        String rtn = inv[5] != null ? (String) inv[5] : "";
+        String cai = isFiscal && inv[6] != null ? (String) inv[6] : "";
+        SaleCondition condition = (SaleCondition) inv[8];
+
+        BigDecimal zero = BigDecimal.ZERO.setScale(2);
+        BigDecimal gross = zero;
+        BigDecimal third = zero;
+        BigDecimal fourth = zero;
+        BigDecimal other = zero;
+        BigDecimal totalDiscount = zero;
+        BigDecimal total = zero;
+        if (status != InvoiceStatus.ANULADA) {
+            total = money(nz((BigDecimal) inv[12]));
+            gross = inv[9] != null ? money((BigDecimal) inv[9]) : total;
+            totalDiscount = gross.subtract(total);
+            SalesRegisterAllocator.AgeSplit split = SalesRegisterAllocator.splitAgeByTier(
+                    orders, (BigDecimal) inv[10], (AgeDiscountKind) inv[13]);
+            third = split.third();
+            fourth = split.fourth();
+            other = totalDiscount.subtract(third).subtract(fourth);
+        }
+        Fiscal f = Fiscal.of(total);
+        return new SalesBookDTO.Row((Long) inv[0], issuedAt, issuedAt.atZone(LAB_ZONE).toLocalDate(),
+                (String) inv[2], cai, status, rtn, customerName, gross, third, fourth, other, totalDiscount,
+                f.exonerated(), f.exempt(), f.taxed15(), f.taxed18(), f.isv15(), f.isv18(), total, condition);
+    }
+
+    /** Filas de una sección del libro y sus totales, que cuentan solo las vigentes. */
+    private static final class BookSection {
+        private final List<SalesBookDTO.Row> rows = new ArrayList<>();
+        private final BigDecimal[] sums = zeros(12);
+        private long valid;
+        private long annulled;
+
+        void add(SalesBookDTO.Row r) {
+            rows.add(r);
+            if (r.getStatus() == InvoiceStatus.ANULADA) {
+                annulled++;
+                return;
+            }
+            valid++;
+            BigDecimal[] values = {r.getGross(), r.getAgeDiscountThird(), r.getAgeDiscountFourth(),
+                    r.getOtherDiscount(), r.getTotalDiscount(), r.getExonerated(), r.getExempt(), r.getTaxed15(),
+                    r.getTaxed18(), r.getIsv15(), r.getIsv18(), r.getTotal()};
+            for (int k = 0; k < sums.length; k++) sums[k] = sums[k].add(values[k]);
+        }
+
+        SalesBookDTO.Section toSection() {
+            return new SalesBookDTO.Section(rows, new SalesBookDTO.Totals(sums[0], sums[1], sums[2], sums[3],
+                    sums[4], sums[5], sums[6], sums[7], sums[8], sums[9], sums[10], sums[11], valid, annulled));
+        }
+
+        private static BigDecimal[] zeros(int n) {
+            BigDecimal[] out = new BigDecimal[n];
+            Arrays.fill(out, BigDecimal.ZERO.setScale(2));
+            return out;
+        }
+    }
+
+    private static BigDecimal money(BigDecimal value) {
+        return value.setScale(2, java.math.RoundingMode.HALF_UP);
     }
 
     // Rango [from 00:00, to+1 00:00) en hora de Honduras (límite superior exclusivo),

@@ -50,6 +50,12 @@ public class SalesRegisterDTO {
         private BigDecimal subtotal;
         /** Precio especial + parte del descuento por edad + parte de la otra rebaja. */
         private BigDecimal discount;
+        /** Parte del descuento que es por tercera edad. */
+        private BigDecimal ageDiscountThird;
+        /** Parte del descuento que es por cuarta edad. */
+        private BigDecimal ageDiscountFourth;
+        /** El resto del descuento: precio especial o del catálogo y la otra rebaja. */
+        private BigDecimal otherDiscount;
         private BigDecimal exempt;
         private BigDecimal taxed15;
         private BigDecimal taxed18;
@@ -64,6 +70,9 @@ public class SalesRegisterDTO {
     public static class Totals {
         private BigDecimal subtotal;
         private BigDecimal discount;
+        private BigDecimal ageDiscountThird;
+        private BigDecimal ageDiscountFourth;
+        private BigDecimal otherDiscount;
         private BigDecimal exempt;
         private BigDecimal taxed15;
         private BigDecimal taxed18;

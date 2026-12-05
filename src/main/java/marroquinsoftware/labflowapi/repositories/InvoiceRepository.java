@@ -122,19 +122,36 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long>, JpaSpec
 
     /**
      * Filas [id, issuedAt, invoiceNumber, status, customerName, discountAmount,
-     * otherDiscountAmount, total] de todas las facturas FISCALES emitidas en el
+     * otherDiscountAmount, total, discountKind] de todas las facturas FISCALES emitidas en el
      * rango, anuladas incluidas, por fecha y número. Los documentos sin CAI no van
      * en el registro de ventas: no son facturas del SAR.
      */
     @Query("""
             select i.id, i.issuedAt, i.invoiceNumber, i.status, i.customerName,
-                   i.discountAmount, i.otherDiscountAmount, i.total
+                   i.discountAmount, i.otherDiscountAmount, i.total, i.discountKind
             from Invoice i
             where i.issuedAt >= :from and i.issuedAt < :to
               and i.fiscal = true
             order by i.issuedAt asc, i.invoiceNumber asc
             """)
     List<Object[]> registerInvoiceRows(@Param("from") Instant from, @Param("to") Instant to);
+
+    /**
+     * Filas del libro de ventas: [id, issuedAt, invoiceNumber, status,
+     * customerName, customerRtn, cai, fiscal, saleCondition, subtotal,
+     * discountAmount, otherDiscountAmount, total, discountKind] de TODOS los
+     * documentos emitidos en el rango, fiscales y sin CAI, anuladas incluidas,
+     * por fecha y número. El servicio separa las dos secciones con {@code fiscal}.
+     */
+    @Query("""
+            select i.id, i.issuedAt, i.invoiceNumber, i.status, i.customerName,
+                   i.customerRtn, i.cai, i.fiscal, i.saleCondition, i.subtotal,
+                   i.discountAmount, i.otherDiscountAmount, i.total, i.discountKind
+            from Invoice i
+            where i.issuedAt >= :from and i.issuedAt < :to
+            order by i.issuedAt asc, i.invoiceNumber asc
+            """)
+    List<Object[]> bookInvoiceRows(@Param("from") Instant from, @Param("to") Instant to);
 
     /**
      * Filas [invoiceId, testId, itemType, testName, listPrice, price, quantity] de

@@ -1,6 +1,7 @@
 package marroquinsoftware.labflowapi.controller.v1;
 
 import marroquinsoftware.labflowapi.payload.CollectionsReportDTO;
+import marroquinsoftware.labflowapi.payload.SalesBookDTO;
 import marroquinsoftware.labflowapi.payload.SalesRegisterDTO;
 import marroquinsoftware.labflowapi.payload.SalesReportDTO;
 import marroquinsoftware.labflowapi.payload.TestsVolumeDTO;
@@ -60,6 +61,19 @@ public class AnalyticsReportController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return new ResponseEntity<>(analyticsReportService.getSalesDetail(from, to), HttpStatus.OK);
+    }
+
+    /**
+     * Libro de ventas: una fila por documento emitido en el rango, con los
+     * descuentos por tipo y el desglose fiscal; facturas con CAI y documentos sin
+     * CAI en secciones aparte, anuladas en cero.
+     */
+    @GetMapping("/sales-book")
+    @PreAuthorize("hasAuthority('REPORTS_VIEW')")
+    public ResponseEntity<SalesBookDTO> getSalesBook(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return new ResponseEntity<>(analyticsReportService.getSalesBook(from, to), HttpStatus.OK);
     }
 
     /** Cobros (pagos activos) recibidos en un rango, más el saldo por cobrar actual. */
